@@ -162,7 +162,13 @@ details summary { cursor: pointer; color: var(--primary); margin-top: .5rem; }
 .legend { display: flex; flex-wrap: wrap; gap: .4rem .8rem; font-size: .8rem; margin-top: .6rem; }
 .legend span { display: inline-flex; align-items: center; gap: .3rem; }
 .legend i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
-.ac-holder gmp-place-autocomplete { width: 100%; }
+#map { z-index: 0; }
+#map.picking { cursor: crosshair; }
+.place-panel { z-index: 500; }
+.vv-pin-wrap { background: none; border: 0; }
+.vv-pin { width: 26px; height: 26px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); border: 2px solid #fff;
+  box-shadow: 0 1px 4px rgba(0,0,0,.4); display: grid; place-items: center; }
+.vv-pin span { transform: rotate(45deg); color: #fff; font: 700 11px/1 system-ui, sans-serif; }
 
 /* ---------- Modal y toast ---------- */
 .modal-backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, .45); display: grid; place-items: center; z-index: 50; padding: 1rem; }

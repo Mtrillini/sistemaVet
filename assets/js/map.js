@@ -1,32 +1,95 @@
-/* Panel principal: mapa de Google con búsqueda de veterinarias (Places API New). */
+/* Panel principal: mapa gratuito (Leaflet + OpenStreetMap), sin API key ni tarjeta.
+ *  - Mapa:              teselas de OpenStreetMap.
+ *  - Buscar lugares:    Nominatim (geocodificación de OSM). Máx. 1 pedido por segundo, sin autocompletado (política de uso).
+ *  - Buscar veterinarias: Overpass API (amenity=veterinary en OpenStreetMap).
+ *  Los datos de OSM los carga la comunidad: puede faltar alguna veterinaria. Por eso se pueden agregar a mano tocando el mapa.
+ */
 'use strict';
+
+const Leaf = window.LeafletLib;
 
 const MapView = {
   map: null,
-  libs: null,
-  searchMarkers: [],
-  savedMarkers: [],
-  saved: [],            // fichas guardadas
-  savedByPlace: {},     // place_id -> ficha
+  searchLayer: null,
+  savedLayer: null,
+  tempMarker: null,
+  saved: [],
+  savedByPlace: {},
   results: [],
+  addMode: false,
 
-  /* Campos baratos para listar resultados (SKU Pro) y completos al hacer clic (Details). */
-  LIST_FIELDS: ['id', 'displayName', 'formattedAddress', 'location', 'businessStatus'],
-  DETAIL_FIELDS: ['id', 'displayName', 'formattedAddress', 'addressComponents', 'location', 'nationalPhoneNumber',
-    'internationalPhoneNumber', 'websiteURI', 'googleMapsURI', 'rating', 'userRatingCount', 'regularOpeningHours', 'businessStatus'],
+  NOMINATIM: 'https://nominatim.openstreetmap.org',
+  OVERPASS: ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'],
+  _cache: new Map(),
+  _lastNominatim: 0,
 
-  loadGoogle() {
-    if (this._loading) return this._loading;
-    const cfg = App.state.mapa;
-    /* Cargador oficial "dynamic library import" de Google Maps JS. */
-    ((g) => { var h, a, k, p = 'The Google Maps JavaScript API', c = 'google', l = 'importLibrary', q = '__ib__', m = document, b = window; b = b[c] || (b[c] = {}); var d = b.maps || (b.maps = {}), r = new Set(), e = new URLSearchParams(), u = () => h || (h = new Promise(async (f, n) => { await (a = m.createElement('script')); e.set('libraries', [...r] + ''); for (k in g) e.set(k.replace(/[A-Z]/g, t => '_' + t[0].toLowerCase()), g[k]); e.set('callback', c + '.maps.' + q); a.src = `https://maps.${c}apis.com/maps/api/js?` + e; d[q] = f; a.onerror = () => h = n(Error(p + ' could not load.')); a.nonce = m.querySelector('script[nonce]')?.nonce || ''; m.head.append(a); })); d[l] ? console.warn(p + ' only loads once. Ignoring:', g) : d[l] = (f, ...n) => r.add(f) && u().then(() => d[l](f, ...n)); })({ key: cfg.apiKey, v: 'weekly', language: 'es', region: 'AR' });
-    this._loading = Promise.all([
-      google.maps.importLibrary('maps'),
-      google.maps.importLibrary('places'),
-      google.maps.importLibrary('marker'),
-    ]).then(([maps, places, marker]) => (this.libs = { maps, places, marker }));
-    return this._loading;
+  /* ---------- Servicios gratuitos ---------- */
+
+  /** Nominatim con caché y como mucho 1 pedido por segundo. */
+  async nominatim(path, params) {
+    const qs = new URLSearchParams({ format: 'jsonv2', 'accept-language': 'es', ...params });
+    const url = `${this.NOMINATIM}/${path}?${qs}`;
+    if (this._cache.has(url)) return this._cache.get(url);
+    const wait = this._lastNominatim + 1100 - Date.now();
+    this._lastNominatim = Date.now() + Math.max(0, wait);
+    if (wait > 0) await new Promise(r => setTimeout(r, wait));
+    const res = await fetch(url, { headers: { Accept: 'application/json' } });
+    if (!res.ok) throw new Error(res.status === 429 ? 'Demasiadas búsquedas seguidas, esperá unos segundos' : 'El buscador de direcciones no respondió');
+    const data = await res.json();
+    this._cache.set(url, data);
+    return data;
   },
+
+  async overpass(query) {
+    const key = 'op:' + query;
+    if (this._cache.has(key)) return this._cache.get(key);
+    let lastErr;
+    for (const ep of this.OVERPASS) {
+      try {
+        const res = await fetch(ep, { method: 'POST', body: 'data=' + encodeURIComponent(query),
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        this._cache.set(key, data.elements || []);
+        return data.elements || [];
+      } catch (e) { lastErr = e; }
+    }
+    throw new Error('El buscador de veterinarias está ocupado, probá de nuevo en un rato (' + (lastErr?.message || '') + ')');
+  },
+
+  /** Convierte un elemento de OpenStreetMap en los datos de una ficha. */
+  fromOsm(el) {
+    const t = el.tags || {};
+    const lat = el.lat ?? el.center?.lat, lng = el.lon ?? el.center?.lon;
+    const calle = [t['addr:street'], t['addr:housenumber']].filter(Boolean).join(' ');
+    return {
+      place_id: `osm:${el.type}/${el.id}`,
+      nombre: t.name || t.brand || 'Veterinaria (sin nombre en el mapa)',
+      direccion: calle,
+      localidad: t['addr:suburb'] || t['addr:neighbourhood'] || t['addr:city'] || '',
+      telefono: t.phone || t['contact:phone'] || '',
+      whatsapp: t['contact:whatsapp'] || '',
+      email: t.email || t['contact:email'] || '',
+      web: t.website || t['contact:website'] || '',
+      google_url: `https://www.openstreetmap.org/${el.type}/${el.id}`,
+      lat: +lat, lng: +lng,
+      horarios: t.opening_hours || '',
+    };
+  },
+
+  /** Completa dirección y barrio desde las coordenadas (Nominatim reverse). */
+  async completarDireccion(data) {
+    if (data.direccion && data.localidad) return data;
+    try {
+      const r = await this.nominatim('reverse', { lat: data.lat, lon: data.lng, zoom: 18, addressdetails: 1 });
+      const a = r.address || {};
+      if (!data.direccion) data.direccion = [a.road, a.house_number].filter(Boolean).join(' ') || (r.display_name || '').split(',').slice(0, 2).join(',');
+      if (!data.localidad) data.localidad = a.suburb || a.neighbourhood || a.city_district || a.city || a.town || a.village || '';
+    } catch (e) { /* sin dirección, se puede escribir a mano */ }
+    return data;
+  },
+
+  /* ---------- Pantalla ---------- */
 
   async render(el) {
     el.innerHTML = `
@@ -34,13 +97,11 @@ const MapView = {
         <aside class="map-search card">
           <h2>Buscar veterinarias</h2>
           <form id="textSearch" class="stack">
-            <label>Buscar por texto
-              <input name="q" placeholder="Ej: veterinarias en Palermo, clínica 24 h Quilmes…" required>
+            <label>Barrio, dirección o nombre
+              <input name="q" placeholder="Ej: Palermo, Av. Cabildo 2000, Quilmes…" required>
             </label>
             <button class="btn primary block">🔎 Buscar</button>
           </form>
-          <label class="mt">Ir a una dirección o barrio</label>
-          <div id="acHolder" class="ac-holder"></div>
           <div class="row mt">
             <button class="btn block" id="nearbyBtn" title="Busca veterinarias alrededor del centro del mapa">📍 Cerca del centro</button>
             <button class="btn block" id="geoBtn" title="Usar mi ubicación actual">🧭 Mi ubicación</button>
@@ -48,44 +109,37 @@ const MapView = {
           <label class="mt">Radio de búsqueda
             <select id="radius"><option value="1000">1 km</option><option value="2000" selected>2 km</option><option value="5000">5 km</option><option value="10000">10 km</option></select>
           </label>
+          <button class="btn block mt" id="addBtn" title="Tocá el mapa donde está la veterinaria">➕ Agregar una que no aparece</button>
           <label class="mt">Mostrar mis fichas
             <select id="zonaFilter">${zonaOptions('', 'Todas las zonas')}</select>
           </label>
           <div class="legend" id="legend"></div>
           <h3 class="mt">Resultados <span class="muted" id="resCount"></span></h3>
-          <ul class="result-list" id="results"><li class="muted">Hacé una búsqueda para ver veterinarias.</li></ul>
+          <ul class="result-list" id="results"><li class="muted">Buscá un barrio o tocá "Cerca del centro".</li></ul>
+          <p class="muted small mt">Datos de veterinarias: OpenStreetMap. Si falta alguna, agregala con ➕.</p>
         </aside>
         <section class="map-wrap"><div id="map"></div></section>
         <aside class="place-panel card hidden" id="placePanel"></aside>
       </div>`;
 
     this.renderLegend();
-    await this.loadSaved();
-
-    if (!App.state.mapa.apiKey) {
-      document.getElementById('map').innerHTML = `
-        <div class="map-missing">
-          <h3>Falta configurar la API key de Google Maps</h3>
-          <p>Editá <code>config/config.php</code> y completá <code>google_maps_api_key</code>.
-          Necesitás habilitar <b>Maps JavaScript API</b> y <b>Places API (New)</b> en Google Cloud, con facturación activa.
-          Mientras tanto podés cargar fichas a mano desde <a href="#fichas">Veterinarias</a>.</p>
-        </div>`;
-      el.querySelectorAll('.map-search button, .map-search input').forEach(b => (b.disabled = true));
-      return;
-    }
-
-    try {
-      await this.loadGoogle();
-    } catch (e) {
-      document.getElementById('map').innerHTML = `<div class="map-missing"><h3>No se pudo cargar Google Maps</h3><p>${esc(e.message)}. Revisá la API key y sus restricciones.</p></div>`;
+    this.addMode = false;
+    if (typeof Leaf === 'undefined' || !Leaf.map) {
+      document.getElementById('map').innerHTML = `<div class="map-missing"><h3>No se pudo cargar el mapa</h3>
+        <p>Falta la carpeta <code>assets/vendor/leaflet</code>. Podés cargar fichas a mano desde <a href="#fichas">Veterinarias</a>.</p></div>`;
       return;
     }
     const cfg = App.state.mapa;
-    this.map = new this.libs.maps.Map(document.getElementById('map'), {
-      center: cfg.center, zoom: cfg.zoom, mapId: cfg.mapId || 'DEMO_MAP_ID',
-      mapTypeControl: false, streetViewControl: false, fullscreenControl: true,
-    });
-    this.info = new this.libs.maps.InfoWindow();
+    this.map = Leaf.map('map', { zoomControl: true }).setView([cfg.center.lat, cfg.center.lng], cfg.zoom || 13);
+    Leaf.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
+    }).addTo(this.map);
+    this.savedLayer = Leaf.layerGroup().addTo(this.map);
+    this.searchLayer = Leaf.layerGroup().addTo(this.map);
+    this.map.on('click', ev => this.onMapClick(ev));
+
+    await this.loadSaved();
     this.drawSaved();
     this.bindSearch(el);
   },
@@ -103,125 +157,144 @@ const MapView = {
   },
 
   pin(color, glyph) {
-    const { PinElement } = this.libs.marker;
-    const p = new PinElement({ background: color, borderColor: '#ffffff', glyphColor: '#ffffff', glyph: glyph || '' });
-    return p.element;
+    return Leaf.divIcon({
+      className: 'vv-pin-wrap',
+      html: `<div class="vv-pin" style="background:${esc(color)}"><span>${esc(glyph || '')}</span></div>`,
+      iconSize: [28, 28], iconAnchor: [14, 28], popupAnchor: [0, -26],
+    });
   },
 
   drawSaved() {
     if (!this.map) return;
-    this.savedMarkers.forEach(m => (m.map = null));
-    this.savedMarkers = [];
+    this.savedLayer.clearLayers();
     const zf = document.getElementById('zonaFilter').value;
-    const { AdvancedMarkerElement } = this.libs.marker;
     for (const v of this.saved) {
       if (v.lat == null || v.lng == null) continue;
       if (zf && String(v.zona_id) !== zf) continue;
-      const m = new AdvancedMarkerElement({
-        map: this.map, position: { lat: +v.lat, lng: +v.lng }, title: v.nombre,
-        content: this.pin(v.zona_color || '#64748b', v.categoria),
-      });
-      m.addListener('click', () => {
-        if (v.place_id) this.showPlace(v.place_id);
-        else this.showSavedOnly(v);
-      });
-      this.savedMarkers.push(m);
+      Leaf.marker([+v.lat, +v.lng], { icon: this.pin(v.zona_color || '#64748b', v.categoria), title: v.nombre })
+        .on('click', () => this.showSavedOnly(v))
+        .addTo(this.savedLayer);
     }
   },
 
   bindSearch(el) {
-    const { places } = this.libs;
-
-    el.querySelector('#textSearch').addEventListener('submit', async ev => {
+    el.querySelector('#textSearch').addEventListener('submit', ev => {
       ev.preventDefault();
-      let q = ev.target.q.value.trim();
-      if (!/veterin/i.test(q)) q = 'veterinaria ' + q;
-      await this.run(() => places.Place.searchByText({
-        textQuery: q, fields: this.LIST_FIELDS, includedType: 'veterinary_care',
-        locationBias: this.map.getCenter(), maxResultCount: 20, language: 'es', region: 'ar',
-      }), true);
+      this.textSearch(ev.target.q.value.trim());
     });
-
     el.querySelector('#nearbyBtn').addEventListener('click', () => this.nearby(this.map.getCenter()));
     el.querySelector('#geoBtn').addEventListener('click', () => {
       if (!navigator.geolocation) return toast('Tu navegador no permite geolocalización', 'danger');
       navigator.geolocation.getCurrentPosition(
-        pos => { const c = { lat: pos.coords.latitude, lng: pos.coords.longitude }; this.map.setCenter(c); this.map.setZoom(15); this.nearby(c); },
-        () => toast('No se pudo obtener tu ubicación', 'danger'));
+        pos => { const c = Leaf.latLng(pos.coords.latitude, pos.coords.longitude); this.map.setView(c, 15); this.nearby(c); },
+        () => toast('No se pudo obtener tu ubicación (el sitio tiene que abrirse con https)', 'danger'));
     });
+    el.querySelector('#addBtn').addEventListener('click', () => this.toggleAddMode());
     el.querySelector('#zonaFilter').addEventListener('change', () => this.drawSaved());
+  },
 
-    // Autocompletado de direcciones (Place Autocomplete New)
+  setLoading(msg) { document.getElementById('results').innerHTML = `<li class="muted">${esc(msg)}</li>`; },
+  setError(e) {
+    console.error(e);
+    document.getElementById('results').innerHTML = `<li class="danger-text">${esc(e.message || String(e))}</li>`;
+  },
+
+  /** Texto libre: primero busca el lugar (barrio/dirección) y después las veterinarias alrededor.
+   *  Si no es un lugar, busca veterinarias con ese nombre en la zona visible. */
+  async textSearch(q) {
+    const lugar = q.replace(/^\s*(veterinarias?|veterinaria|clínicas?|clinicas?)(\s+(en|de|cerca de))?\s+/i, '').trim() || q;
+    this.setLoading('Buscando…');
     try {
-      const ac = new places.PlaceAutocompleteElement({ includedRegionCodes: ['ar'] });
-      ac.id = 'placeAC';
-      document.getElementById('acHolder').appendChild(ac);
-      ac.addEventListener('gmp-select', async ({ placePrediction }) => {
-        const place = placePrediction.toPlace();
-        await place.fetchFields({ fields: ['location', 'viewport', 'displayName', 'types'] });
-        if (place.viewport) this.map.fitBounds(place.viewport); else { this.map.setCenter(place.location); this.map.setZoom(15); }
-        if ((place.types || []).includes('veterinary_care')) this.showPlace(place.id);
-        else this.nearby(place.location);
+      const c = App.state.mapa.center;
+      const res = await this.nominatim('search', {
+        q: lugar, countrycodes: 'ar', limit: 5, addressdetails: 1,
+        viewbox: `${c.lng - 1},${c.lat + 1},${c.lng + 1},${c.lat - 1}`,
       });
-    } catch (e) {
-      document.getElementById('acHolder').innerHTML = '<p class="muted small">Autocompletado no disponible.</p>';
-    }
+      const vet = res.find(r => r.type === 'veterinary');
+      if (vet) {
+        const el = { type: vet.osm_type, id: vet.osm_id, lat: +vet.lat, lon: +vet.lon, tags: { name: vet.name } };
+        this.map.setView([+vet.lat, +vet.lon], 17);
+        this.showResults([el], false);
+        return this.showPlace(this.fromOsm(el));
+      }
+      if (res.length) {
+        const r = res[0];
+        const b = r.boundingbox.map(Number); // [sur, norte, oeste, este]
+        const center = Leaf.latLng(+r.lat, +r.lon);
+        const span = this.map.distance([b[0], b[2]], [b[1], b[3]]);
+        if (span > 300 && span < 60000) {
+          this.map.fitBounds([[b[0], b[2]], [b[1], b[3]]]);
+          return this.nearby(center, Math.min(10000, Math.max(+document.getElementById('radius').value, span / 2)));
+        }
+        this.map.setView(center, 15);
+        return this.nearby(center);
+      }
+      // No es un lugar: buscar por nombre en lo que se ve del mapa (un poco más amplio).
+      const bb = this.map.getBounds().pad(0.5);
+      const safe = lugar.replace(/[\\"]/g, '').replace(/[.*+?^${}()|[\]]/g, '\\$&');
+      const els = await this.overpass(`[out:json][timeout:25];nwr["amenity"="veterinary"]["name"~"${safe}",i](${bb.getSouth()},${bb.getWest()},${bb.getNorth()},${bb.getEast()});out center tags 50;`);
+      this.showResults(els, true);
+    } catch (e) { this.setError(e); }
   },
 
-  nearby(center) {
-    const { places } = this.libs;
-    const radius = +document.getElementById('radius').value;
-    return this.run(() => places.Place.searchNearby({
-      fields: this.LIST_FIELDS,
-      locationRestriction: { center, radius },
-      includedPrimaryTypes: ['veterinary_care'],
-      maxResultCount: 20,
-      rankPreference: places.SearchNearbyRankPreference.DISTANCE,
-      language: 'es', region: 'ar',
-    }), false);
-  },
-
-  async run(fn, fit) {
-    const list = document.getElementById('results');
-    list.innerHTML = '<li class="muted">Buscando…</li>';
+  async nearby(center, radius) {
+    radius = Math.round(radius || +document.getElementById('radius').value);
+    this.setLoading('Buscando veterinarias cerca…');
     try {
-      const { places: res } = await fn();
-      this.showResults(res || [], fit);
-    } catch (e) {
-      console.error(e);
-      list.innerHTML = `<li class="danger-text">Error en la búsqueda: ${esc(e.message)}</li>`;
-    }
+      const els = await this.overpass(`[out:json][timeout:25];nwr["amenity"="veterinary"](around:${radius},${center.lat},${center.lng});out center tags 60;`);
+      els.sort((a, b) => this.map.distance(center, [a.lat ?? a.center.lat, a.lon ?? a.center.lon]) - this.map.distance(center, [b.lat ?? b.center.lat, b.lon ?? b.center.lon]));
+      this.showResults(els, true);
+    } catch (e) { this.setError(e); }
   },
 
-  showResults(res, fit) {
-    this.searchMarkers.forEach(m => (m.map = null));
-    this.searchMarkers = [];
-    this.results = res;
+  showResults(els, fit) {
+    this.searchLayer.clearLayers();
+    this.results = els;
     const list = document.getElementById('results');
-    document.getElementById('resCount').textContent = `(${res.length})`;
-    if (!res.length) { list.innerHTML = '<li class="muted">No se encontraron veterinarias. Probá con otra zona o un radio mayor.</li>'; return; }
-    const { AdvancedMarkerElement } = this.libs.marker;
-    const bounds = new this.libs.maps.LatLngBounds();
+    document.getElementById('resCount').textContent = `(${els.length})`;
+    if (!els.length) {
+      list.innerHTML = '<li class="muted">No se encontraron veterinarias. Probá con un radio mayor, otra zona, o agregala con ➕.</li>';
+      return;
+    }
+    const pts = [];
     list.innerHTML = '';
-    res.forEach((p, i) => {
-      const saved = this.savedByPlace[p.id];
-      const m = new AdvancedMarkerElement({
-        map: this.map, position: p.location, title: p.displayName,
-        content: this.pin(saved ? (saved.zona_color || '#64748b') : '#7c3aed', String(i + 1)),
-      });
-      m.addListener('click', () => this.showPlace(p.id));
-      this.searchMarkers.push(m);
-      bounds.extend(p.location);
+    els.forEach((el, i) => {
+      const p = this.fromOsm(el);
+      const saved = this.savedByPlace[p.place_id];
+      Leaf.marker([p.lat, p.lng], { icon: this.pin(saved ? (saved.zona_color || '#64748b') : '#7c3aed', String(i + 1)), title: p.nombre })
+        .on('click', () => this.showPlace(p))
+        .addTo(this.searchLayer);
+      pts.push([p.lat, p.lng]);
       const li = document.createElement('li');
-      li.innerHTML = `<b>${i + 1}. ${esc(p.displayName)}</b>
+      li.innerHTML = `<b>${i + 1}. ${esc(p.nombre)}</b>
         ${saved ? zonaChip(saved.zona, saved.zona_color) + ' <span class="pill ok">Guardada</span>' : ''}
-        ${p.businessStatus && p.businessStatus !== 'OPERATIONAL' ? '<span class="pill danger">Cerrada</span>' : ''}
-        <div class="muted small">${esc(p.formattedAddress)}</div>`;
-      li.addEventListener('click', () => { this.map.panTo(p.location); this.showPlace(p.id); });
+        <div class="muted small">${esc([p.direccion, p.localidad].filter(Boolean).join(', ') || 'Dirección no cargada en el mapa')}</div>`;
+      li.addEventListener('click', () => { this.map.panTo([p.lat, p.lng]); this.showPlace(p); });
       list.appendChild(li);
     });
-    if (fit && res.length > 1) this.map.fitBounds(bounds, 60);
+    if (fit && pts.length > 1) this.map.fitBounds(pts, { padding: [40, 40] });
+    else if (fit && pts.length === 1) this.map.setView(pts[0], 16);
   },
+
+  /* ---------- Agregar a mano tocando el mapa ---------- */
+
+  toggleAddMode(on = !this.addMode) {
+    this.addMode = on;
+    const btn = document.getElementById('addBtn');
+    if (btn) { btn.classList.toggle('primary', on); btn.textContent = on ? '✋ Tocá el mapa donde está (cancelar)' : '➕ Agregar una que no aparece'; }
+    document.getElementById('map')?.classList.toggle('picking', on);
+    if (on) toast('Tocá en el mapa el lugar de la veterinaria');
+  },
+
+  async onMapClick(ev) {
+    if (!this.addMode) return;
+    this.toggleAddMode(false);
+    const data = { place_id: null, nombre: '', direccion: '', localidad: '', telefono: '', web: '', google_url: '',
+      lat: +ev.latlng.lat.toFixed(7), lng: +ev.latlng.lng.toFixed(7), horarios: '' };
+    this.showPlace(data, { manual: true });
+  },
+
+  /* ---------- Panel lateral ---------- */
 
   /** Sugerencia de zona según la posición respecto del centro configurado. */
   suggestZona(lat, lng) {
@@ -232,67 +305,38 @@ const MapView = {
     return z ? String(z.id) : '';
   },
 
-  localidadDe(place) {
-    const comps = place.addressComponents || [];
-    for (const t of ['sublocality_level_1', 'sublocality', 'neighborhood', 'locality', 'administrative_area_level_2']) {
-      const c = comps.find(c => (c.types || []).includes(t));
-      if (c) return c.longText;
-    }
-    return '';
-  },
-
-  async showPlace(placeId) {
+  async showPlace(data, { manual = false } = {}) {
     const panel = document.getElementById('placePanel');
     panel.classList.remove('hidden');
     panel.innerHTML = '<p class="muted">Cargando datos del lugar…</p>';
-    let place;
-    try {
-      place = new this.libs.places.Place({ id: placeId, requestedLanguage: 'es' });
-      await place.fetchFields({ fields: this.DETAIL_FIELDS });
-    } catch (e) {
-      panel.innerHTML = `<p class="danger-text">No se pudieron traer los datos: ${esc(e.message)}</p>`;
-      return;
-    }
-    const loc = place.location;
-    const hours = place.regularOpeningHours?.weekdayDescriptions || [];
-    const data = {
-      place_id: place.id,
-      nombre: place.displayName,
-      direccion: place.formattedAddress,
-      localidad: this.localidadDe(place),
-      telefono: place.nationalPhoneNumber || place.internationalPhoneNumber || '',
-      web: place.websiteURI || '',
-      google_url: place.googleMapsURI || '',
-      lat: loc.lat(), lng: loc.lng(),
-      rating: place.rating ?? null,
-      cant_resenas: place.userRatingCount ?? null,
-      horarios: hours.join('\n'),
-    };
-    this.info.setContent(`<b>${esc(data.nombre)}</b>`);
-    this.info.setPosition(loc);
-    this.info.open({ map: this.map });
 
-    const saved = this.savedByPlace[place.id] || (await api('veterinarias.php', { params: { place_id: place.id } })).ficha;
-    const dirUrl = `https://www.google.com/maps/dir/?api=1&destination=${data.lat},${data.lng}&destination_place_id=${encodeURIComponent(place.id)}`;
+    if (this.tempMarker) { this.tempMarker.remove(); this.tempMarker = null; }
+    this.tempMarker = Leaf.marker([data.lat, data.lng], { icon: this.pin('#0ea5e9', '★'), zIndexOffset: 1000 }).addTo(this.map);
+
+    data = await this.completarDireccion({ ...data });
+    const saved = data.place_id
+      ? (this.savedByPlace[data.place_id] || (await api('veterinarias.php', { params: { place_id: data.place_id } })).ficha)
+      : null;
+    const dirUrl = `https://www.google.com/maps/dir/?api=1&destination=${data.lat},${data.lng}`;
+    const verUrl = `https://www.google.com/maps/search/?api=1&query=${data.lat},${data.lng}`;
 
     panel.innerHTML = `
-      <div class="panel-head"><h2>${esc(data.nombre)}</h2><button class="icon-btn" id="closePanel">✕</button></div>
-      ${place.businessStatus && place.businessStatus !== 'OPERATIONAL' ? '<div class="alert-box danger">Google la marca como cerrada.</div>' : ''}
+      <div class="panel-head"><h2>${manual ? 'Nueva veterinaria' : esc(data.nombre)}</h2><button class="icon-btn" id="closePanel">✕</button></div>
+      ${manual ? '<p class="muted small">Completá los datos. La ubicación es donde tocaste el mapa.</p>' : `
       <dl class="kv">
-        <dt>Dirección</dt><dd>${esc(data.direccion)}</dd>
+        <dt>Dirección</dt><dd>${esc(data.direccion || '—')}</dd>
         ${data.localidad ? `<dt>Barrio / localidad</dt><dd>${esc(data.localidad)}</dd>` : ''}
         <dt>Teléfono</dt><dd>${data.telefono ? `<a href="tel:${esc(data.telefono)}">${esc(data.telefono)}</a>` : '—'}</dd>
-        <dt>Web</dt><dd>${data.web ? `<a href="${esc(data.web)}" target="_blank" rel="noopener">${esc(data.web.replace(/^https?:\/\//, '').slice(0, 40))}</a>` : '—'}</dd>
-        <dt>Calificación</dt><dd>${data.rating ? `⭐ ${data.rating} (${data.cant_resenas || 0} reseñas)` : '—'}</dd>
+        <dt>Web</dt><dd>${data.web ? `<a href="${esc(/^https?:/i.test(data.web) ? data.web : 'https://' + data.web)}" target="_blank" rel="noopener">${esc(data.web.replace(/^https?:\/\//, '').slice(0, 40))}</a>` : '—'}</dd>
       </dl>
-      ${hours.length ? `<details><summary>Horarios</summary><pre class="hours">${esc(data.horarios)}</pre></details>` : ''}
+      ${data.horarios ? `<details><summary>Horarios</summary><pre class="hours">${esc(data.horarios)}</pre></details>` : ''}`}
       <div class="row mt">
-        <a class="btn small" href="${esc(data.google_url)}" target="_blank" rel="noopener">Ver en Google Maps</a>
-        <a class="btn small" href="${dirUrl}" target="_blank" rel="noopener">Cómo llegar</a>
+        <a class="btn small" href="${esc(verUrl)}" target="_blank" rel="noopener">Ver en Google Maps</a>
+        <a class="btn small" href="${esc(dirUrl)}" target="_blank" rel="noopener">Cómo llegar</a>
       </div>
       <hr>
       <div id="saveArea"></div>`;
-    panel.querySelector('#closePanel').onclick = () => { panel.classList.add('hidden'); this.info.close(); };
+    panel.querySelector('#closePanel').onclick = () => this.closePanel();
 
     const area = panel.querySelector('#saveArea');
     if (saved) {
@@ -302,9 +346,13 @@ const MapView = {
       area.querySelector('#schedBtn').onclick = () => Forms.visita({ veterinaria_id: saved.id, estado: 'programada' });
       return;
     }
+    const inp = (n, label, attrs = '') => `<label>${label}<input name="${n}" value="${esc(data[n] || '')}" ${attrs}></label>`;
     area.innerHTML = `
       <h3>Guardar como ficha</h3>
       <form id="saveForm" class="stack">
+        ${inp('nombre', 'Nombre *', 'required')}
+        <div class="grid2">${inp('direccion', 'Dirección')}${inp('localidad', 'Barrio / localidad')}</div>
+        <div class="grid2">${inp('telefono', 'Teléfono')}${inp('web', 'Web')}</div>
         <label>Zona *<select name="zona_id" required>${zonaOptions(this.suggestZona(data.lat, data.lng))}</select>
           <small class="muted">Sugerida según la ubicación. Cambiala si corresponde.</small></label>
         <div class="grid2">
@@ -322,16 +370,23 @@ const MapView = {
     area.querySelector('#saveForm').addEventListener('submit', async ev => {
       ev.preventDefault();
       try {
-        const ficha = await api('veterinarias.php', { method: 'POST', body: { ...data, ...formData(ev.target) } });
+        const body = { ...data, ...formData(ev.target) };
+        if (!body.place_id) delete body.place_id;
+        await api('veterinarias.php', { method: 'POST', body });
         toast('Ficha guardada');
         await this.loadSaved();
         this.drawSaved();
-        this.showResults(this.results, false);
-        this.showPlace(place.id);
+        if (this.results.length) this.showResults(this.results, false);
+        if (body.place_id) this.showPlace(data);
+        else this.closePanel();
         App.refreshAlerts();
-        return ficha;
       } catch (e) { toast(e.message, 'danger'); }
     });
+  },
+
+  closePanel() {
+    document.getElementById('placePanel').classList.add('hidden');
+    if (this.tempMarker) { this.tempMarker.remove(); this.tempMarker = null; }
   },
 
   showSavedOnly(v) {
@@ -339,7 +394,10 @@ const MapView = {
     panel.classList.remove('hidden');
     panel.innerHTML = `<div class="panel-head"><h2>${esc(v.nombre)}</h2><button class="icon-btn" id="closePanel">✕</button></div>
       <p>${esc(v.direccion || '')}</p>${zonaChip(v.zona, v.zona_color)}
-      <div class="row mt"><a class="btn primary" href="#ficha/${v.id}">Ver ficha</a></div>`;
-    panel.querySelector('#closePanel').onclick = () => panel.classList.add('hidden');
+      <div class="row mt"><a class="btn primary" href="#ficha/${v.id}">Ver ficha</a>
+      <button class="btn" id="schedBtn">📅 Programar visita</button>
+      <a class="btn small" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${v.lat},${v.lng}">Cómo llegar</a></div>`;
+    panel.querySelector('#closePanel').onclick = () => this.closePanel();
+    panel.querySelector('#schedBtn').onclick = () => Forms.visita({ veterinaria_id: v.id, estado: 'programada' });
   },
 };

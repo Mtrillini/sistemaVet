@@ -40,24 +40,14 @@ Requisitos: PHP 8.0+ con `pdo_mysql`, MySQL 5.7+ o MariaDB 10.3+. Sirve XAMPP, L
 4. Entrá a `http://localhost/sistema-vet/` con **admin@vetvisitas.local / admin123** y cambiá la contraseña en Ajustes.
 5. Borrá las veterinarias de ejemplo (las que dicen "Demo") y las drogas "(ejemplo)" cuando cargues las reales.
 
-## Google Maps: qué hay que configurar
+## Mapa (Leaflet + OpenStreetMap)
 
-Sí, se puede buscar desde un buscador y que aparezcan en el mapa las veterinarias de la zona. El sistema usa la **Places API (New)** dentro de la Maps JavaScript API:
-- **Text Search**: buscar por texto, filtrando por tipo `veterinary_care`.
-- **Nearby Search**: veterinarias en un radio (1 a 10 km) alrededor del centro del mapa o de tu ubicación.
-- **Place Autocomplete**: autocompletar direcciones y barrios.
-- **Place Details**: traer los datos completos al hacer clic.
+El mapa usa **Leaflet 1.9.4** (incluido en `assets/vendor/leaflet/`, sin CDN) con mapas de **OpenStreetMap**. No necesita API key ni tarjeta.
+- **Búsqueda de lugares y direcciones**: con Nominatim (OpenStreetMap).
+- **Veterinarias de la zona**: se buscan con Overpass (`amenity=veterinary`) alrededor del centro del mapa.
+- **Agregar a mano**: botón para crear una veterinaria tocando el punto en el mapa.
 
-Pasos:
-1. Entrá a [Google Cloud Console](https://console.cloud.google.com/), creá un proyecto y **activá la facturación** (pide tarjeta). Google da un cupo gratuito mensual por cada API; pasado ese cupo se cobra por uso. Consultá los precios vigentes en [la página de SKUs de Places](https://developers.google.com/maps/billing-and-pricing/sku-details/places).
-2. Habilitá **Maps JavaScript API** y **Places API (New)**.
-3. Creá una **API key** y **restringila**: por referente HTTP (tu dominio, por ejemplo `https://tudominio.com/*` y `http://localhost/*`) y solo a esas dos APIs. La key queda visible en el navegador, por eso la restricción es importante.
-4. (Opcional) Creá un **Map ID** en *Google Maps Platform → Administración de mapas* y ponelo en `google_map_id`. Para probar, sirve `DEMO_MAP_ID`.
-5. Pegá la key en `config/config.php` → `google_maps_api_key`.
-
-Para gastar menos, la búsqueda trae solo datos básicos (nombre, dirección, ubicación) y los datos completos (teléfono, web, horarios, calificación) se piden recién cuando hacés clic en una veterinaria. El botón "Recorrido" de la agenda usa un link común de Google Maps, que no consume API.
-
-Sin API key, todo el sistema funciona igual menos el mapa: las fichas se pueden cargar a mano.
+El botón "Recorrido" de la agenda usa un link común de Google Maps. Las claves `google_maps_api_key` y `google_map_id` de `config.php` ya no se usan.
 
 ## Estructura
 

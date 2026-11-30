@@ -128,7 +128,7 @@ const Views = {
           ${v.notas ? `<h3 class="mt">Notas</h3><p class="pre">${esc(v.notas)}</p>` : ''}
           <div class="row mt">
             ${v.lat ? `<a class="btn small" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${v.lat},${v.lng}">Cómo llegar</a>` : ''}
-            ${v.google_url ? `<a class="btn small" target="_blank" rel="noopener" href="${esc(v.google_url)}">Google Maps</a>` : ''}
+            ${v.lat ? `<a class="btn small" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${v.lat},${v.lng}">Ver en el mapa</a>` : ''}
           </div>
         </section>
         <section class="card">

@@ -10,7 +10,8 @@ if (!$u) { header('Location: login.php'); exit; }
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="<?= e(csrf_token()) ?>">
   <title>VetVisitas</title>
-  <link rel="stylesheet" href="assets/css/app.css">
+  <link rel="stylesheet" href="assets/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="assets/css/app.css?v=2">
 </head>
 <body>
   <header class="topbar">
@@ -44,8 +45,10 @@ if (!$u) { header('Location: login.php'); exit; }
   </div>
   <div id="toast" class="toast hidden"></div>
 
+  <script src="assets/vendor/leaflet/leaflet.js"></script>
+  <script>window.LeafletLib = L.noConflict(); /* "L" lo usa util.js para las etiquetas */</script>
   <script src="assets/js/util.js"></script>
-  <script src="assets/js/map.js"></script>
+  <script src="assets/js/map.js?v=2"></script>
   <script src="assets/js/views.js"></script>
   <script src="assets/js/forms.js"></script>
   <script src="assets/js/app.js"></script>
