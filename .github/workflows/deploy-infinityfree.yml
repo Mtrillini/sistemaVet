@@ -1,0 +1,40 @@
+name: Deploy a InfinityFree
+
+# Cada push a main sube los cambios por FTP a /htdocs/ del hosting.
+# También se puede correr a mano desde la pestaña Actions ("Run workflow").
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-infinityfree
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Bajar el código
+        uses: actions/checkout@v4
+
+      - name: Subir por FTP
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          protocol: ftp
+          port: 21
+          local-dir: ./
+          server-dir: /htdocs/
+          # Nada de esto va al hosting. config/config.php queda como está en el
+          # servidor (tiene los datos reales de la base) y nunca se pisa.
+          exclude: |
+            **/.git*
+            **/.git*/**
+            .github/**
+            config/config.php
+            sql/**
+            docs/**
+            README.md

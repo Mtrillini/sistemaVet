@@ -1,0 +1,7 @@
+# Configuración con credenciales: nunca al repo
+config/config.php
+.env
+.env.*
+*.log
+.DS_Store
+Thumbs.db
