@@ -19,7 +19,13 @@ const MapView = {
   addMode: false,
 
   NOMINATIM: 'https://nominatim.openstreetmap.org',
-  OVERPASS: ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'],
+  OVERPASS: [
+    'https://overpass-api.de/api/interpreter',
+    'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+    'https://overpass.private.coffee/api/interpreter',
+    'https://overpass.kumi.systems/api/interpreter',
+  ],
+  _bestOverpass: (() => { try { return localStorage.getItem('vv_overpass'); } catch (e) { return null; } })(),
   _cache: new Map(),
   _lastNominatim: 0,
 
@@ -40,21 +46,53 @@ const MapView = {
     return data;
   },
 
-  async overpass(query) {
+  /** Consulta Overpass. Los servidores públicos a veces están saturados o no responden,
+   *  así que se prueban varios espejos escalonados y gana el primero que contesta bien.
+   *  Si ninguno responde, se usa Nominatim como respaldo (encuentra menos, pero algo trae). */
+  async overpass(query, box) {
     const key = 'op:' + query;
     if (this._cache.has(key)) return this._cache.get(key);
-    let lastErr;
-    for (const ep of this.OVERPASS) {
+    const order = [this._bestOverpass, ...this.OVERPASS.filter(e => e !== this._bestOverpass)].filter(Boolean);
+    const ctrls = [];
+    let done = false;
+    const tryOne = (ep, delay) => new Promise(r => setTimeout(r, delay)).then(async () => {
+      if (done) throw new Error('cancelado');
+      const c = new AbortController(); ctrls.push(c);
+      const timer = setTimeout(() => c.abort(), 20000);
       try {
-        const res = await fetch(ep, { method: 'POST', body: 'data=' + encodeURIComponent(query),
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+        const res = await fetch(ep + '?data=' + encodeURIComponent(query), { signal: c.signal });
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const data = await res.json();
-        this._cache.set(key, data.elements || []);
-        return data.elements || [];
-      } catch (e) { lastErr = e; }
+        if (!Array.isArray(data.elements)) throw new Error('respuesta inválida');
+        if (!data.elements.length && data.remark && /error|timed out|timeout/i.test(data.remark)) throw new Error(data.remark);
+        return { ep, elements: data.elements };
+      } finally { clearTimeout(timer); }
+    });
+    try {
+      const win = await Promise.any(order.map((ep, i) => tryOne(ep, i * 2500)));
+      done = true; ctrls.forEach(c => c.abort());
+      this._bestOverpass = win.ep;
+      try { localStorage.setItem('vv_overpass', win.ep); } catch (e) { /* sin storage */ }
+      this._cache.set(key, win.elements);
+      return win.elements;
+    } catch (e) {
+      done = true; ctrls.forEach(c => c.abort());
+      if (!box) throw new Error('El buscador de veterinarias está ocupado, probá de nuevo en un rato');
+      const els = await this.nominatimVets(box);
+      if (!els.length) throw new Error('El buscador de veterinarias está ocupado, probá de nuevo en un rato');
+      toast('El buscador principal está saturado: se muestran resultados parciales', 'danger');
+      return els;
     }
-    throw new Error('El buscador de veterinarias está ocupado, probá de nuevo en un rato (' + (lastErr?.message || '') + ')');
+  },
+
+  /** Respaldo: veterinarias por nombre en Nominatim dentro de un rectángulo. */
+  async nominatimVets({ s, w, n, e }) {
+    const res = await this.nominatim('search', { q: 'veterinaria', viewbox: `${w},${n},${e},${s}`, bounded: 1, limit: 40, addressdetails: 1 });
+    return res.filter(r => r.type === 'veterinary').map(r => {
+      const a = r.address || {};
+      return { type: r.osm_type, id: r.osm_id, lat: +r.lat, lon: +r.lon,
+        tags: { name: r.name, 'addr:street': a.road, 'addr:housenumber': a.house_number, 'addr:suburb': a.suburb || a.neighbourhood || a.city } };
+    });
   },
 
   /** Convierte un elemento de OpenStreetMap en los datos de una ficha. */
@@ -232,7 +270,9 @@ const MapView = {
       // No es un lugar: buscar por nombre en lo que se ve del mapa (un poco más amplio).
       const bb = this.map.getBounds().pad(0.5);
       const safe = lugar.replace(/[\\"]/g, '').replace(/[.*+?^${}()|[\]]/g, '\\$&');
-      const els = await this.overpass(`[out:json][timeout:25];nwr["amenity"="veterinary"]["name"~"${safe}",i](${bb.getSouth()},${bb.getWest()},${bb.getNorth()},${bb.getEast()});out center tags 50;`);
+      const els = (await this.overpass(`[out:json][timeout:15];nwr["amenity"="veterinary"]["name"~"${safe}",i](${bb.getSouth()},${bb.getWest()},${bb.getNorth()},${bb.getEast()});out center tags 50;`,
+        { s: bb.getSouth(), w: bb.getWest(), n: bb.getNorth(), e: bb.getEast() }))
+        .filter(el => new RegExp(safe, 'i').test(el.tags?.name || ''));
       this.showResults(els, true);
     } catch (e) { this.setError(e); }
   },
@@ -241,7 +281,10 @@ const MapView = {
     radius = Math.round(radius || +document.getElementById('radius').value);
     this.setLoading('Buscando veterinarias cerca…');
     try {
-      const els = await this.overpass(`[out:json][timeout:25];nwr["amenity"="veterinary"](around:${radius},${center.lat},${center.lng});out center tags 60;`);
+      const dLat = radius / 111320, dLng = dLat / Math.cos(center.lat * Math.PI / 180);
+      const els = (await this.overpass(`[out:json][timeout:15];nwr["amenity"="veterinary"](around:${radius},${center.lat},${center.lng});out center tags 60;`,
+        { s: center.lat - dLat, w: center.lng - dLng, n: center.lat + dLat, e: center.lng + dLng }))
+        .filter(el => this.map.distance(center, [el.lat ?? el.center.lat, el.lon ?? el.center.lon]) <= radius * 1.05);
       els.sort((a, b) => this.map.distance(center, [a.lat ?? a.center.lat, a.lon ?? a.center.lon]) - this.map.distance(center, [b.lat ?? b.center.lat, b.lon ?? b.center.lon]));
       this.showResults(els, true);
     } catch (e) { this.setError(e); }

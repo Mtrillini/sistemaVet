@@ -48,7 +48,7 @@ if (!$u) { header('Location: login.php'); exit; }
   <script src="assets/vendor/leaflet/leaflet.js"></script>
   <script>window.LeafletLib = L.noConflict(); /* "L" lo usa util.js para las etiquetas */</script>
   <script src="assets/js/util.js"></script>
-  <script src="assets/js/map.js?v=2"></script>
+  <script src="assets/js/map.js?v=3"></script>
   <script src="assets/js/views.js"></script>
   <script src="assets/js/forms.js"></script>
   <script src="assets/js/app.js"></script>
