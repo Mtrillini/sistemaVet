@@ -103,3 +103,6 @@ function apply_schema(): void {
     }
 }
 ensure_schema();
+
+require __DIR__ . '/ejemplos.php';
+if (empty($GLOBALS['SCHEMA_ERROR'])) seed_ejemplos();
