@@ -1,8 +1,9 @@
 <?php
 /**
  * Alertas calculadas en el momento (no se guardan):
- *  - hoy / manana:  visitas programadas para hoy y mañana
- *  - sin_cerrar:    visitas programadas que ya pasaron y no se marcaron como hechas
+ *  - sin_registrar: visitas agendadas cuyo día y hora ya llegaron y todavía no se registraron
+ *                   (incluye las de hoy que ya pasaron de hora). Se van al registrar, marcar "no se hizo" o reprogramar.
+ *  - hoy / manana:  visitas agendadas que todavía no llegaron (hoy más tarde, y mañana)
  *  - seguimiento:   fecha de seguimiento cumplida  ó  visitada hace X días sin novedades ("¿qué pasó?")
  *  - frecuencia:    veterinarias que superaron su frecuencia de visita objetivo
  * Para apagar una alerta de seguimiento: PUT visitas.php?id=X {seguimiento_resuelto:1}
@@ -16,16 +17,16 @@ $u = require_login();
 [$ownV,  $p2] = owner_filter($u, 'v');
 $dias = (int)cfg('dias_seguimiento', 7);
 
-$sqlVisitas = "SELECT vi.id, vi.fecha, vi.objetivo, vi.veterinaria_id, v.nombre AS veterinaria, v.direccion,
+$sqlVisitas = "SELECT vi.id, vi.fecha, vi.objetivo, vi.tipo, DATEDIFF(CURDATE(), DATE(vi.fecha)) AS dias, vi.veterinaria_id, v.nombre AS veterinaria, v.direccion,
         z.nombre AS zona, z.color AS zona_color
     FROM visitas vi JOIN veterinarias v ON v.id = vi.veterinaria_id LEFT JOIN zonas z ON z.id = v.zona_id
     WHERE vi.estado = 'programada' AND $ownVi AND %s ORDER BY vi.fecha";
 
 $q = function (string $sql, array $p) { $st = db()->prepare($sql); $st->execute($p); return $st->fetchAll(); };
 
-$hoy    = $q(sprintf($sqlVisitas, 'DATE(vi.fecha) = CURDATE()'), $p1);
+$sinRegistrar = $q(sprintf($sqlVisitas, 'vi.fecha <= NOW()'), $p1);
+$hoy    = $q(sprintf($sqlVisitas, 'DATE(vi.fecha) = CURDATE() AND vi.fecha > NOW()'), $p1);
 $manana = $q(sprintf($sqlVisitas, 'DATE(vi.fecha) = CURDATE() + INTERVAL 1 DAY'), $p1);
-$sinCerrar = $q(sprintf($sqlVisitas, 'DATE(vi.fecha) < CURDATE()'), $p1);
 
 // Seguimientos: la última visita realizada a cada veterinaria, sin resolver y sin visitas posteriores.
 $seguimiento = $q("SELECT vi.id, vi.fecha, vi.resultado, vi.proximo_paso, vi.fecha_seguimiento, vi.comentarios,
@@ -52,11 +53,11 @@ $frecuencia = $q("SELECT v.id AS veterinaria_id, v.nombre AS veterinaria, v.frec
     ORDER BY v.categoria, dias DESC", $p2);
 
 json_out([
+    'sin_registrar' => $sinRegistrar,
     'hoy'         => $hoy,
     'manana'      => $manana,
-    'sin_cerrar'  => $sinCerrar,
     'seguimiento' => $seguimiento,
     'frecuencia'  => $frecuencia,
-    'total'       => count($hoy) + count($manana) + count($sinCerrar) + count($seguimiento) + count($frecuencia),
+    'total'       => count($sinRegistrar) + count($hoy) + count($manana) + count($seguimiento) + count($frecuencia),
     'dias_seguimiento' => $dias,
 ]);
