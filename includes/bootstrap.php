@@ -65,6 +65,18 @@ const PIN_INICIAL_HASH = '$2y$10$Kk8lsPQO1pDZXRWDVlJeqex3lxhYoSefFYfIW0lklnUh0lJ
 
 function ensure_schema(): void {
     if (($_SESSION['schema_v'] ?? 0) >= SCHEMA_VERSION) return;
+    try {
+        apply_schema();
+        $_SESSION['schema_v'] = SCHEMA_VERSION;
+        unset($GLOBALS['SCHEMA_ERROR']);
+    } catch (Throwable $ex) {
+        // Nunca dejar el sitio caído por una actualización de la base.
+        error_log('ensure_schema: ' . $ex->getMessage());
+        $GLOBALS['SCHEMA_ERROR'] = $ex->getMessage();
+    }
+}
+
+function apply_schema(): void {
     $pdo = db();
     $pdo->exec("CREATE TABLE IF NOT EXISTS ajustes (
         clave VARCHAR(60) PRIMARY KEY,
@@ -80,15 +92,14 @@ function ensure_schema(): void {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $pdo->prepare("INSERT IGNORE INTO ajustes (clave, valor) VALUES ('pin_hash', ?)")
             ->execute([PIN_INICIAL_HASH]);
-        $pdo->exec("INSERT INTO zonas (nombre, color)
-                    SELECT 'CABA', '#7c3aed' FROM DUAL
-                    WHERE NOT EXISTS (SELECT 1 FROM zonas WHERE nombre = 'CABA')");
+        if (!$pdo->query("SELECT COUNT(*) FROM zonas WHERE nombre = 'CABA'")->fetchColumn()) {
+            $pdo->exec("INSERT INTO zonas (nombre, color) VALUES ('CABA', '#7c3aed')");
+        }
     }
 
     if ($v < SCHEMA_VERSION) {
         $pdo->prepare("REPLACE INTO ajustes (clave, valor) VALUES ('schema_version', ?)")
             ->execute([(string)SCHEMA_VERSION]);
     }
-    $_SESSION['schema_v'] = SCHEMA_VERSION;
 }
 ensure_schema();
