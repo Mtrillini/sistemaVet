@@ -99,7 +99,7 @@ function gp_call(string $method, string $path, string $fields, ?array $body = nu
 }
 
 /** Lista resumida para el mapa (campos "Pro": no tocan el cupo caro). */
-const GP_LISTA = 'places.id,places.displayName,places.formattedAddress,places.shortFormattedAddress,places.location,places.businessStatus';
+const GP_LISTA = 'places.id,places.displayName,places.formattedAddress,places.shortFormattedAddress,places.location,places.businessStatus,places.types,places.primaryType';
 
 function gp_item(array $p): array {
     return [
@@ -109,7 +109,32 @@ function gp_item(array $p): array {
         'lat'       => $p['location']['latitude'] ?? null,
         'lng'       => $p['location']['longitude'] ?? null,
         'cerrada'   => ($p['businessStatus'] ?? '') === 'CLOSED_PERMANENTLY',
+        'tipos'     => array_values(array_unique(array_merge([$p['primaryType'] ?? ''], $p['types'] ?? []))),
     ];
+}
+
+/** Rubros que interesan: veterinarias/clínicas/hospitales y pet shops (incluye cadenas como Puppis o Natural Life). */
+const GP_RUBROS = ['vet' => ['veterinary_care'], 'pet' => ['pet_store']];
+
+function gp_es_rubro(array $it): bool {
+    return (bool)array_intersect($it['tipos'], array_merge(...array_values(GP_RUBROS)));
+}
+
+function gp_cerca(float $lat, float $lng, float $radio, array $tipos): array {
+    gp_reservar('busqueda');
+    return gp_lista(gp_call('POST', 'places:searchNearby', GP_LISTA, [
+        'includedTypes' => $tipos,
+        'maxResultCount' => 20,
+        'rankPreference' => 'DISTANCE',
+        'languageCode' => 'es', 'regionCode' => 'AR',
+        'locationRestriction' => ['circle' => ['center' => ['latitude' => $lat, 'longitude' => $lng], 'radius' => $radio]],
+    ]));
+}
+
+function gp_dist(float $lat1, float $lng1, float $lat2, float $lng2): float {
+    $x = deg2rad($lng2 - $lng1) * cos(deg2rad(($lat1 + $lat2) / 2));
+    $y = deg2rad($lat2 - $lat1);
+    return sqrt($x * $x + $y * $y) * 6371000;
 }
 
 function gp_lista(array $data): array {
@@ -151,32 +176,40 @@ case 'estado':
 
 case 'cerca':
     $lat = coord('lat'); $lng = coord('lng');
-    $radio = max(200, min(50000, (int)($_GET['radio'] ?? 2000)));
-    gp_reservar('busqueda');
-    $data = gp_call('POST', 'places:searchNearby', GP_LISTA, [
-        'includedTypes' => ['veterinary_care'],
-        'maxResultCount' => 20,
-        'rankPreference' => 'DISTANCE',
-        'languageCode' => 'es', 'regionCode' => 'AR',
-        'locationRestriction' => ['circle' => ['center' => ['latitude' => $lat, 'longitude' => $lng], 'radius' => (float)$radio]],
-    ]);
-    json_out(gp_lista($data));
+    $radio = (float)max(200, min(50000, (int)($_GET['radio'] ?? 2000)));
+    $que = $_GET['que'] ?? 'todo';
+    // Google da hasta 20 por pedido: se pide por separado veterinarias y pet shops para no perder ninguno.
+    $porId = [];
+    foreach (GP_RUBROS as $rubro => $tipos) {
+        if ($que !== 'todo' && $que !== $rubro) continue;
+        foreach (gp_cerca($lat, $lng, $radio, $tipos) as $it) $porId[$it['id']] = $it;
+    }
+    $out = array_values($porId);
+    usort($out, fn($a, $b) => gp_dist($lat, $lng, $a['lat'], $a['lng']) <=> gp_dist($lat, $lng, $b['lat'], $b['lng']));
+    json_out($out);
 
 case 'buscar':
     $q = trim((string)($_GET['q'] ?? ''));
     if ($q === '') fail('Escribí qué buscar');
     if (mb_strlen($q) > 120) $q = mb_substr($q, 0, 120);
     $lat = coord('lat'); $lng = coord('lng');
-    // Si no menciona veterinaria, se agrega para que traiga veterinarias de ese lugar.
-    if (!preg_match('/veterin|vet\b|cl[ií]nica|pet ?shop/iu', $q)) $q = 'veterinaria ' . $q;
     gp_reservar('busqueda');
-    $data = gp_call('POST', 'places:searchText', GP_LISTA, [
+    $todos = gp_lista(gp_call('POST', 'places:searchText', GP_LISTA, [
         'textQuery' => $q,
         'pageSize' => 20,
         'languageCode' => 'es', 'regionCode' => 'AR',
         'locationBias' => ['circle' => ['center' => ['latitude' => $lat, 'longitude' => $lng], 'radius' => 30000.0]],
-    ]);
-    json_out(gp_lista($data));
+    ]));
+    // Veterinarias / pet shops por nombre (ej. "Puppis", "Natural Life", "Dr. Perro").
+    $rubro = array_values(array_filter($todos, 'gp_es_rubro'));
+    if ($rubro) json_out(['items' => $rubro, 'lugar' => null]);
+    // Si es un barrio o una dirección, el navegador busca alrededor de ese punto.
+    foreach ($todos as $it) {
+        if (array_intersect($it['tipos'], ['political', 'locality', 'sublocality', 'neighborhood', 'route', 'street_address', 'premise', 'geocode', 'administrative_area_level_2'])) {
+            json_out(['items' => [], 'lugar' => ['lat' => $it['lat'], 'lng' => $it['lng'], 'nombre' => $it['nombre']]]);
+        }
+    }
+    json_out(['items' => [], 'lugar' => null]);
 
 case 'detalle':
     $id = (string)($_GET['id'] ?? '');

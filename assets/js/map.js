@@ -1,7 +1,8 @@
 /* Panel principal: mapa gratuito (Leaflet + OpenStreetMap), sin API key ni tarjeta.
  *  - Mapa:              teselas de OpenStreetMap.
  *  - Buscar lugares:    Nominatim (geocodificación de OSM). Máx. 1 pedido por segundo, sin autocompletado (política de uso).
- *  - Buscar veterinarias: Overpass API (amenity=veterinary en OpenStreetMap).
+ *  - Buscar veterinarias y pet shops: Overpass API (amenity=veterinary y shop=pet en OpenStreetMap).
+ *  - Con API key de Google cargada en Ajustes, la búsqueda usa Google Places (api/places.php).
  *  Los datos de OSM los carga la comunidad: puede faltar alguna veterinaria. Por eso se pueden agregar a mano tocando el mapa.
  */
 'use strict';
@@ -10,7 +11,23 @@ const Leaf = window.LeafletLib;
 
 /** Resultado de Google (api/places.php) con la forma de una ficha. Los detalles se piden al tocarlo. */
 const gItem = it => ({ place_id: it.id, nombre: it.nombre, direccion: it.direccion, localidad: '', telefono: '', web: '',
-  google_url: '', lat: +it.lat, lng: +it.lng, horarios: '', _google: true });
+  google_url: '', lat: +it.lat, lng: +it.lng, horarios: '', _google: true,
+  _rubro: rubroDe(it.nombre, (it.tipos || []).includes('veterinary_care'), (it.tipos || []).includes('pet_store')) });
+
+/** Clasifica un lugar: veterinaria/clínica, hospital veterinario o pet shop. */
+const RUBROS = {
+  vet:      { label: 'Veterinaria', icon: '🩺', color: '#db2777', tipo: 'pequenos' },
+  hospital: { label: 'Hospital / 24 h', icon: '🏥', color: '#b91c1c', tipo: 'hospital' },
+  petshop:  { label: 'Pet shop', icon: '🛍️', color: '#0891b2', tipo: 'petshop' },
+};
+const PET_CHAINS = /puppis|natural life|pet ?shop|petshop|mascotienda|pet ?center|forrajer|alimento|mundo animal/i;
+function rubroDe(nombre, esVet, esPet) {
+  const n = nombre || '';
+  if (/hospital|24 ?h|guardia/i.test(n) && !(esPet && !esVet)) return 'hospital';
+  if (esPet && !esVet) return 'petshop';
+  if (!esVet && PET_CHAINS.test(n)) return 'petshop';
+  return 'vet';
+}
 
 const MapView = {
   map: null,
@@ -117,6 +134,7 @@ const MapView = {
       google_url: `https://www.openstreetmap.org/${el.type}/${el.id}`,
       lat: +lat, lng: +lng,
       horarios: t.opening_hours || '',
+      _rubro: rubroDe(t.name || t.brand, t.amenity === 'veterinary', /^(pet|pet_grooming)$/.test(t.shop || '')),
     };
   },
 
@@ -139,10 +157,10 @@ const MapView = {
     el.innerHTML = `
       <div class="map-layout">
         <aside class="map-search card">
-          <h2>Buscar veterinarias</h2>
+          <h2>Buscar veterinarias y pet shops</h2>
           <form id="textSearch" class="stack">
             <label>Barrio, dirección o nombre
-              <input name="q" placeholder="Ej: Palermo, Av. Cabildo 2000, Quilmes…" required>
+              <input name="q" placeholder="Ej: Palermo, Av. Cabildo 2000, Puppis…" required>
             </label>
             <button class="btn primary block">🔎 Buscar</button>
           </form>
@@ -151,6 +169,9 @@ const MapView = {
             <button class="btn block" id="geoBtn" title="Usar mi ubicación actual">🧭 Mi ubicación</button>
           </div>
           <button class="btn block mt" id="pointBtn" title="Tocá el mapa para marcar dónde estás y buscar alrededor">📌 Marcar un punto en el mapa</button>
+          <label class="mt">Qué buscar
+            <select id="kind"><option value="todo">Veterinarias, clínicas y pet shops</option><option value="vet">Solo veterinarias / clínicas / hospitales</option><option value="pet">Solo pet shops (Puppis, Natural Life…)</option></select>
+          </label>
           <label class="mt">Radio de búsqueda
             <select id="radius"><option value="1000">1 km</option><option value="2000" selected>2 km</option><option value="5000">5 km</option><option value="10000">10 km</option></select>
           </label>
@@ -195,7 +216,7 @@ const MapView = {
   renderLegend() {
     const lg = document.getElementById('legend');
     lg.innerHTML = App.state.zonas.map(z => `<span><i style="background:${esc(z.color)}"></i>${esc(z.nombre)}</span>`).join('') +
-      '<span><i style="background:#db2777"></i>Resultado de búsqueda</span>';
+      Object.values(RUBROS).map(r => `<span><i style="background:${r.color}"></i>${r.icon} ${r.label}</span>`).join('');
   },
 
   async loadSaved() {
@@ -234,6 +255,7 @@ const MapView = {
     el.querySelector('#geoBtn').addEventListener('click', () => this.buscarMiUbicacion());
     el.querySelector('#pointBtn').addEventListener('click', () => this.togglePointMode());
     el.querySelector('#radius').addEventListener('change', () => { if (this.pointMarker) this.nearby(this.pointMarker.getLatLng()); });
+    el.querySelector('#kind').addEventListener('change', () => { if (this.lastCenter) this.nearby(this.lastCenter); });
     el.querySelector('#addBtn').addEventListener('click', () => this.toggleAddMode());
     el.querySelector('#zonaFilter').addEventListener('change', () => this.drawSaved());
   },
@@ -275,14 +297,15 @@ const MapView = {
   async textSearch(q) {
     // Solo "veterinaria(s)" / "vet" / "clínica veterinaria": listar todas las cercanas al centro del mapa,
     // no saltar a la primera que encuentre el buscador de direcciones.
-    if (/^\s*(veterinarias?|vets?|cl[ií]nicas?( veterinarias?)?|pet ?shops?)\s*$/i.test(q)) return this.nearby(this.map.getCenter());
+    if (/^\s*(veterinarias?|vets?|cl[ií]nicas?( veterinarias?)?|hospital(es)?( veterinarios?)?|pet ?shops?|petshops?|tiendas? de mascotas)\s*$/i.test(q)) return this.nearby(this.map.getCenter());
     if (App.state.mapa.google) {
       this.setLoading('Buscando…');
       try {
         const c = this.map.getCenter();
-        const items = await api('places.php', { params: { accion: 'buscar', q, lat: c.lat.toFixed(5), lng: c.lng.toFixed(5) } });
+        const r = await api('places.php', { params: { accion: 'buscar', q, lat: c.lat.toFixed(5), lng: c.lng.toFixed(5) } });
+        if (r.lugar) { const lc = Leaf.latLng(r.lugar.lat, r.lugar.lng); this.map.setView(lc, 15); return this.nearby(lc); }
         if (this.radiusCircle) { this.radiusCircle.remove(); this.radiusCircle = null; }
-        return this.showResults(items.map(gItem), true);
+        return this.showResults(this.filtrarRubro(r.items.map(gItem)), true);
       } catch (e) { toast(e.message + ' Se usa el mapa gratuito.', 'danger'); }
     }
     const lugar = q.replace(/^\s*(veterinarias?|veterinaria|clínicas?|clinicas?)(\s+(en|de|cerca de))?\s+/i, '').trim() || q;
@@ -293,7 +316,10 @@ const MapView = {
         q: lugar, countrycodes: 'ar', limit: 5, addressdetails: 1,
         viewbox: `${c.lng - 1},${c.lat + 1},${c.lng + 1},${c.lat - 1}`,
       });
-      const vet = res.find(r => r.type === 'veterinary');
+      const vet = res.find(r => r.type === 'veterinary' || r.type === 'pet');
+      // Si es el nombre de una veterinaria o cadena (ej. Puppis), listar todas las sucursales de la zona.
+      const porNombre = vet ? await this.porNombre(lugar).catch(() => []) : [];
+      if (porNombre.length) return this.showResults(porNombre, true);
       if (vet) {
         const el = { type: vet.osm_type, id: vet.osm_id, lat: +vet.lat, lon: +vet.lon, tags: { name: vet.name } };
         this.map.setView([+vet.lat, +vet.lon], 17);
@@ -313,23 +339,37 @@ const MapView = {
         return this.nearby(center);
       }
       // No es un lugar: buscar por nombre en lo que se ve del mapa (un poco más amplio).
-      const bb = this.map.getBounds().pad(0.5);
-      const safe = lugar.replace(/[\\"]/g, '').replace(/[.*+?^${}()|[\]]/g, '\\$&');
-      const els = (await this.overpass(`[out:json][timeout:15];nwr["amenity"="veterinary"]["name"~"${safe}",i](${bb.getSouth()},${bb.getWest()},${bb.getNorth()},${bb.getEast()});out center tags 50;`,
-        { s: bb.getSouth(), w: bb.getWest(), n: bb.getNorth(), e: bb.getEast() }))
-        .filter(el => new RegExp(safe, 'i').test(el.tags?.name || ''));
-      this.showResults(els, true);
+      this.showResults(await this.porNombre(lugar), true);
     } catch (e) { this.setError(e); }
+  },
+
+  /** Veterinarias y pet shops con ese nombre en lo que se ve del mapa (un poco más amplio). */
+  async porNombre(nombre) {
+    const bb = this.map.getBounds().pad(0.5);
+    const safe = nombre.replace(/[\\"]/g, '').replace(/[.*+?^${}()|[\]]/g, '\\$&');
+    const box = `${bb.getSouth()},${bb.getWest()},${bb.getNorth()},${bb.getEast()}`;
+    const els = await this.overpass(`[out:json][timeout:15];(nwr["amenity"="veterinary"]["name"~"${safe}",i](${box});nwr["shop"~"^(pet|pet_grooming)$"]["name"~"${safe}",i](${box});nwr["shop"~"^(pet|pet_grooming)$"]["brand"~"${safe}",i](${box}););out center tags 80;`,
+      { s: bb.getSouth(), w: bb.getWest(), n: bb.getNorth(), e: bb.getEast() });
+    return els.filter(el => new RegExp(safe, 'i').test((el.tags?.name || '') + ' ' + (el.tags?.brand || '')));
+  },
+
+  /** Aplica el filtro "Qué buscar" (todo / solo veterinarias / solo pet shops). */
+  filtrarRubro(items) {
+    const k = document.getElementById('kind')?.value || 'todo';
+    if (k === 'todo') return items;
+    return items.filter(el => { const r = this.fromOsm(el)._rubro; return k === 'pet' ? r === 'petshop' : r !== 'petshop'; });
   },
 
   async nearby(center, radius) {
     radius = Math.round(radius || +document.getElementById('radius').value);
-    this.setLoading('Buscando veterinarias cerca…');
+    this.setLoading('Buscando cerca…');
+    this.lastCenter = center;
     this.drawRadius(center, radius);
     if (App.state.mapa.google) {
       try {
-        const items = await api('places.php', { params: { accion: 'cerca', lat: center.lat.toFixed(5), lng: center.lng.toFixed(5), radio: radius } });
-        return this.showResults(items.map(gItem), true);
+        const que = document.getElementById('kind')?.value || 'todo';
+        const items = await api('places.php', { params: { accion: 'cerca', que, lat: center.lat.toFixed(5), lng: center.lng.toFixed(5), radio: radius } });
+        return this.showResults(this.filtrarRubro(items.map(gItem)), true);
       } catch (e) { toast(e.message + ' Se usa el mapa gratuito.', 'danger'); }
     }
     try {
@@ -338,7 +378,8 @@ const MapView = {
       const dLat = radius / 111320, dLng = dLat / Math.cos(center.lat * Math.PI / 180);
       const r3 = x => Math.round(x * 1000) / 1000;
       const box = { s: r3(center.lat - dLat), w: r3(center.lng - dLng), n: r3(center.lat + dLat), e: r3(center.lng + dLng) };
-      const els = (await this.overpass(`[out:json][timeout:10];nwr["amenity"="veterinary"](${box.s},${box.w},${box.n},${box.e});out center tags 80;`, box))
+      const bb = `${box.s},${box.w},${box.n},${box.e}`;
+      const els = this.filtrarRubro(await this.overpass(`[out:json][timeout:10];(nwr["amenity"="veterinary"](${bb});nwr["shop"~"^(pet|pet_grooming)$"](${bb}););out center tags 150;`, box))
         .filter(el => this.map.distance(center, [el.lat ?? el.center.lat, el.lon ?? el.center.lon]) <= radius * 1.05);
       els.sort((a, b) => this.map.distance(center, [a.lat ?? a.center.lat, a.lon ?? a.center.lon]) - this.map.distance(center, [b.lat ?? b.center.lat, b.lon ?? b.center.lon]));
       this.showResults(els, true);
@@ -351,7 +392,7 @@ const MapView = {
     const list = document.getElementById('results');
     document.getElementById('resCount').textContent = `(${els.length})`;
     if (!els.length) {
-      list.innerHTML = '<li class="muted">No se encontraron veterinarias. Probá con un radio mayor, otra zona, o agregala con ➕.</li>';
+      list.innerHTML = '<li class="muted">No se encontró nada. Probá con un radio mayor, otra zona, o agregala con ➕.</li>';
       return;
     }
     const pts = [];
@@ -359,12 +400,14 @@ const MapView = {
     els.forEach((el, i) => {
       const p = this.fromOsm(el);
       const saved = this.savedByPlace[p.place_id];
-      Leaf.marker([p.lat, p.lng], { icon: this.pin(saved ? (saved.zona_color || '#64748b') : '#db2777', String(i + 1)), title: p.nombre })
+      const rb = RUBROS[p._rubro] || RUBROS.vet;
+      Leaf.marker([p.lat, p.lng], { icon: this.pin(saved ? (saved.zona_color || '#64748b') : rb.color, String(i + 1)), title: p.nombre })
         .on('click', () => this.showPlace(p))
         .addTo(this.searchLayer);
       pts.push([p.lat, p.lng]);
       const li = document.createElement('li');
       li.innerHTML = `<b>${i + 1}. ${esc(p.nombre)}</b>
+        <span class="pill" style="background:${rb.color}1a;color:${rb.color}">${rb.icon} ${esc(rb.label)}</span>
         ${saved ? zonaChip(saved.zona, saved.zona_color) + ' <span class="pill ok">Guardada</span>' : ''}
         <div class="muted small">${esc([p.direccion, p.localidad].filter(Boolean).join(', ') || 'Dirección no cargada en el mapa')}</div>`;
       li.addEventListener('click', () => { this.map.panTo([p.lat, p.lng]); this.showPlace(p); });
@@ -489,7 +532,7 @@ const MapView = {
         <label>Zona *<select name="zona_id" required>${zonaOptions(this.suggestZona(data.lat, data.lng, data._estado))}</select>
           <small class="muted">Sugerida según la ubicación. Cambiala si corresponde.</small></label>
         <div class="grid2">
-          <label>Tipo<select name="tipo">${optionsHTML(L.tipo_vet, 'pequenos')}</select></label>
+          <label>Tipo<select name="tipo">${optionsHTML(L.tipo_vet, (RUBROS[data._rubro] || RUBROS.vet).tipo)}</select></label>
           <label>Potencial<select name="categoria">${optionsHTML(L.categoria, 'B')}</select></label>
         </div>
         <div class="grid2">
@@ -504,7 +547,7 @@ const MapView = {
       ev.preventDefault();
       try {
         const body = { ...data, ...formData(ev.target) };
-        delete body._google; delete body._estado; delete body.cerrada; delete body.id;
+        delete body._google; delete body._estado; delete body._rubro; delete body.cerrada; delete body.id;
         if (!body.place_id) delete body.place_id;
         await api('veterinarias.php', { method: 'POST', body });
         toast('Ficha guardada');
