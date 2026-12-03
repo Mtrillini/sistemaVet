@@ -42,6 +42,13 @@ function current_user(): ?array {
     return $_SESSION['user'] ?? null;
 }
 
+function ajuste(string $clave, ?string $default = null): ?string {
+    $st = db()->prepare("SELECT valor FROM ajustes WHERE clave = ?");
+    $st->execute([$clave]);
+    $v = $st->fetchColumn();
+    return $v === false ? $default : (string)$v;
+}
+
 function e(?string $s): string {
     return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
 }
@@ -58,8 +65,9 @@ function csrf_token(): string {
  * así no hace falta correr SQL a mano en phpMyAdmin.
  *  v1: tabla ajustes con el PIN de ingreso (hasheado), tabla de intentos
  *      fallidos de PIN y zona CABA.
+ *  v2: tabla google_uso (contador de pedidos a Google Places para no pasarse del cupo gratis).
  */
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 // Hash bcrypt del PIN inicial. El PIN nunca se guarda en texto plano.
 const PIN_INICIAL_HASH = '$2y$10$Kk8lsPQO1pDZXRWDVlJeqex3lxhYoSefFYfIW0lklnUh0lJE6EL9q';
 
@@ -95,6 +103,15 @@ function apply_schema(): void {
         if (!$pdo->query("SELECT COUNT(*) FROM zonas WHERE nombre = 'CABA'")->fetchColumn()) {
             $pdo->exec("INSERT INTO zonas (nombre, color) VALUES ('CABA', '#7c3aed')");
         }
+    }
+
+    if ($v < 2) {
+        $pdo->exec("CREATE TABLE IF NOT EXISTS google_uso (
+            dia      DATE NOT NULL,
+            tipo     VARCHAR(12) NOT NULL,
+            cantidad INT UNSIGNED NOT NULL DEFAULT 0,
+            PRIMARY KEY (dia, tipo)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
     }
 
     if ($v < SCHEMA_VERSION) {

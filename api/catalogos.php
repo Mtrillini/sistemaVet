@@ -22,6 +22,8 @@ if (method() === 'GET') {
             'mapId'  => cfg('google_map_id', 'DEMO_MAP_ID'),
             'center' => ['lat' => (float)cfg('map_center_lat', -34.6037), 'lng' => (float)cfg('map_center_lng', -58.3816)],
             'zoom'   => (int)cfg('map_zoom', 13),
+            // Búsqueda con Google Places activa (la key queda en el servidor, nunca se manda al navegador).
+            'google' => (ajuste('google_places_key', '') ?? '') !== '',
         ],
         'dias_seguimiento' => (int)cfg('dias_seguimiento', 7),
     ]);
