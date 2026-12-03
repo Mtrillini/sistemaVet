@@ -11,7 +11,7 @@ Aplicación web hecha con **HTML, CSS, JavaScript (sin frameworks), PHP 8 y MySQ
 | **Veterinarias** | Listado con filtros (zona, estado, potencial, búsqueda). En rojo, las que superaron su frecuencia de visita. Se puede crear una ficha a mano, sin mapa. |
 | **Ficha** | Datos del local, contacto, clasificación, historial completo de visitas con las drogas tratadas en cada una. Botones para registrar visita, programar, editar o eliminar. |
 | **Agenda** | Vista semanal. Botón **Recorrido** que abre en Google Maps la ruta del día con todas las visitas pendientes. Desde cada visita se carga el resultado. |
-| **Alertas** | Visitas de hoy y de mañana; visitas pasadas sin resultado ("¿fuiste?"); **seguimientos "¿qué pasó?"** (a los 7 días de una visita sin novedades, o en la fecha de seguimiento que elijas); veterinarias que hace mucho no visitás. La campanita muestra el total. |
+| **Alertas** | Arriba de todo, **las visitas agendadas cuyo día ya llegó y no registraste** (con botones para registrarla, marcar que no se hizo o reprogramarla; también avisa en Inicio); visitas que quedan hoy y las de mañana; **seguimientos "¿qué pasó?"** (a los 7 días de una visita sin novedades, o en la fecha de seguimiento que elijas); veterinarias que hace mucho no visitás. La campanita muestra el total. |
 | **Drogas** | Catálogo con principio activo, laboratorio, especies, presentación, vía, indicaciones, dosis, contraindicaciones, efectos adversos, período de retiro, **argumentos de venta**, competidores, precio y link al prospecto. Al abrir una se ve como ficha de lectura para usarla delante del veterinario. |
 | **Ajustes** | Cambiar contraseña. Si sos admin, crear zonas y usuarios (visitadores). |
 

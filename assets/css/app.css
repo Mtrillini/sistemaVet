@@ -221,3 +221,7 @@ details summary { cursor: pointer; color: var(--primary); margin-top: .5rem; }
 #addDrug { align-self: flex-start; }
 .day-head h3 { text-transform: none; }
 .day-head h3::first-letter { text-transform: uppercase; }
+
+/* Alertas: visitas agendadas que ya pasaron y falta registrar */
+.pending-card { border-left: 4px solid var(--danger); }
+.pending-banner { display: block; margin-bottom: 1rem; text-decoration: none; }

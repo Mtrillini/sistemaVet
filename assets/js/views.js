@@ -10,6 +10,7 @@ const Views = {
     el.innerHTML = `
       <div class="page-head"><h1>Hola, ${esc(App.state.usuario.nombre)} 👋</h1>
         <div class="row"><button class="btn primary" id="newVisit">📅 Programar visita</button><a class="btn" href="#mapa">🗺️ Buscar veterinarias</a></div></div>
+      ${a.sin_registrar.length ? `<a class="alert-box danger pending-banner" href="#alertas">📝 Tenés <b>${a.sin_registrar.length}</b> ${a.sin_registrar.length === 1 ? 'visita agendada que ya pasó y no registraste' : 'visitas agendadas que ya pasaron y no registraste'}. Tocá acá para registrarlas.</a>` : ''}
       <div class="stats">
         <div class="stat"><b>${d.veterinarias}</b><span>Veterinarias</span></div>
         <div class="stat"><b>${est.activo || 0}</b><span>Clientes activos</span></div>
@@ -39,9 +40,9 @@ const Views = {
 
   alertSummary(a) {
     const rows = [
+      [a.sin_registrar.length, a.sin_registrar.length === 1 ? 'visita agendada sin registrar' : 'visitas agendadas sin registrar'],
       [a.hoy.length, a.hoy.length === 1 ? 'visita para hoy' : 'visitas para hoy'],
       [a.manana.length, a.manana.length === 1 ? 'visita para mañana' : 'visitas para mañana'],
-      [a.sin_cerrar.length, 'visitas pasadas sin cargar resultado'],
       [a.seguimiento.length, 'seguimientos pendientes ("¿qué pasó?")'],
       [a.frecuencia.length, 'veterinarias sin visitar hace tiempo'],
     ].filter(r => r[0]);
@@ -231,12 +232,21 @@ const Views = {
     const section = (title, icon, items, render, empty) => `
       <section class="card"><h2>${icon} ${title} <span class="pill ${items.length ? 'danger' : ''}">${items.length}</span></h2>
       ${items.length ? `<ul class="alert-list">${items.map(render).join('')}</ul>` : `<p class="muted">${empty}</p>`}</section>`;
+    const cuando = v => +v.dias === 0 ? `hoy ${fmtTime(v.fecha)}` : +v.dias === 1 ? `ayer ${fmtTime(v.fecha)}` : `${fmtDateTime(v.fecha)} · hace ${v.dias} días`;
     el.innerHTML = `
       <div class="page-head"><h1>Alertas</h1></div>
-      <div class="grid2">
+      <section class="card pending-card"><h2>📝 Agendadas sin registrar <span class="pill ${a.sin_registrar.length ? 'danger' : 'ok'}">${a.sin_registrar.length}</span></h2>
+        ${a.sin_registrar.length ? `<p class="muted small">Ya llegó el día de estas visitas. Registrá cómo te fue, o marcá que no se hizo o reprogramala.</p>
+        <ul class="alert-list">${a.sin_registrar.map(v => `<li>
+            <b>${cuando(v)}</b> · <a href="#ficha/${v.veterinaria_id}"><b>${esc(v.veterinaria)}</b></a> ${zonaChip(v.zona, v.zona_color)}
+            ${v.objetivo || v.direccion ? `<div class="muted small">${esc(v.objetivo || v.direccion)}</div>` : ''}
+            <div class="row mt-s"><button class="btn small primary" data-cargar="${v.id}" data-estado="realizada">✅ Registrar visita</button>
+              <button class="btn small" data-cargar="${v.id}" data-estado="no_realizada">No se hizo</button>
+              <button class="btn small ghost" data-cargar="${v.id}" data-estado="programada">📅 Reprogramar</button></div></li>`).join('')}</ul>`
+        : '<p class="muted">Todas las visitas agendadas que ya pasaron están registradas 🎉</p>'}</section>
+      <div class="grid2 mt">
+        ${section('Hoy más tarde', '⏰', a.hoy, v => `<li><b>${fmtTime(v.fecha)}</b> <a href="#ficha/${v.veterinaria_id}">${esc(v.veterinaria)}</a> ${zonaChip(v.zona, v.zona_color)} <button class="btn small" data-cargar="${v.id}" data-estado="realizada">Registrar</button><div class="muted small">${esc(v.objetivo || v.direccion || '')}</div></li>`, 'No te queda nada agendado para hoy.')}
         ${section('Mañana tenés que visitar', '📅', a.manana, v => `<li><b>${fmtTime(v.fecha)}</b> <a href="#ficha/${v.veterinaria_id}">${esc(v.veterinaria)}</a> ${zonaChip(v.zona, v.zona_color)}<div class="muted small">${esc(v.objetivo || v.direccion || '')}</div></li>`, 'Nada agendado para mañana.')}
-        ${section('Hoy', '⏰', a.hoy, v => `<li><b>${fmtTime(v.fecha)}</b> <a href="#ficha/${v.veterinaria_id}">${esc(v.veterinaria)}</a> <button class="btn small" data-cargar="${v.id}">Cargar resultado</button></li>`, 'Nada agendado para hoy.')}
-        ${section('Visitas pasadas sin resultado', '⚠️', a.sin_cerrar, v => `<li><b>${fmtDateTime(v.fecha)}</b> <a href="#ficha/${v.veterinaria_id}">${esc(v.veterinaria)}</a> · ¿Fuiste? <button class="btn small" data-cargar="${v.id}">Cargar resultado</button></li>`, 'Todas las visitas pasadas tienen resultado.')}
         ${section('Seguimientos: ¿qué pasó?', '🔁', a.seguimiento, v => `<li>
             Visitaste <a href="#ficha/${v.veterinaria_id}"><b>${esc(v.veterinaria)}</b></a> hace <b>${v.dias} días</b> ${resultadoPill(v.resultado)}
             ${v.proximo_paso ? `<div class="small">Próximo paso: ${esc(v.proximo_paso)}</div>` : ''}
@@ -248,7 +258,9 @@ const Views = {
             <button class="btn small mt-s" data-prog="${v.veterinaria_id}">Programar visita</button></li>`, 'Todas dentro de su frecuencia.')}
       </div>`;
     el.querySelectorAll('[data-cargar]').forEach(b => (b.onclick = async () => {
-      const vi = await api('visitas.php', { params: { id: b.dataset.cargar } }); vi.estado = 'realizada'; Forms.visita(vi);
+      const vi = await api('visitas.php', { params: { id: b.dataset.cargar } });
+      vi.estado = b.dataset.estado || 'realizada';
+      Forms.visita(vi);
     }));
     el.querySelectorAll('[data-nueva]').forEach(b => (b.onclick = () => Forms.visita({ veterinaria_id: b.dataset.nueva, estado: 'realizada', fecha: toInputDT(), tipo: 'telefonica' })));
     el.querySelectorAll('[data-prog]').forEach(b => (b.onclick = () => Forms.visita({ veterinaria_id: b.dataset.prog, estado: 'programada' })));
