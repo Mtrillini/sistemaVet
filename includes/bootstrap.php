@@ -52,3 +52,43 @@ function csrf_token(): string {
     }
     return $_SESSION['csrf'];
 }
+
+/**
+ * Actualizaciones de la base que se aplican solas (local y hosting),
+ * así no hace falta correr SQL a mano en phpMyAdmin.
+ *  v1: tabla ajustes con el PIN de ingreso (hasheado), tabla de intentos
+ *      fallidos de PIN y zona CABA.
+ */
+const SCHEMA_VERSION = 1;
+// Hash bcrypt del PIN inicial. El PIN nunca se guarda en texto plano.
+const PIN_INICIAL_HASH = '$2y$10$Kk8lsPQO1pDZXRWDVlJeqex3lxhYoSefFYfIW0lklnUh0lJE6EL9q';
+
+function ensure_schema(): void {
+    if (($_SESSION['schema_v'] ?? 0) >= SCHEMA_VERSION) return;
+    $pdo = db();
+    $pdo->exec("CREATE TABLE IF NOT EXISTS ajustes (
+        clave VARCHAR(60) PRIMARY KEY,
+        valor TEXT NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    $v = (int)($pdo->query("SELECT valor FROM ajustes WHERE clave = 'schema_version'")->fetchColumn() ?: 0);
+
+    if ($v < 1) {
+        $pdo->exec("CREATE TABLE IF NOT EXISTS pin_intentos (
+            ip              VARCHAR(45) PRIMARY KEY,
+            fallos          INT UNSIGNED NOT NULL DEFAULT 0,
+            bloqueado_hasta DATETIME NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $pdo->prepare("INSERT IGNORE INTO ajustes (clave, valor) VALUES ('pin_hash', ?)")
+            ->execute([PIN_INICIAL_HASH]);
+        $pdo->exec("INSERT INTO zonas (nombre, color)
+                    SELECT 'CABA', '#7c3aed' FROM DUAL
+                    WHERE NOT EXISTS (SELECT 1 FROM zonas WHERE nombre = 'CABA')");
+    }
+
+    if ($v < SCHEMA_VERSION) {
+        $pdo->prepare("REPLACE INTO ajustes (clave, valor) VALUES ('schema_version', ?)")
+            ->execute([(string)SCHEMA_VERSION]);
+    }
+    $_SESSION['schema_v'] = SCHEMA_VERSION;
+}
+ensure_schema();

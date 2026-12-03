@@ -13,7 +13,8 @@ INSERT INTO zonas (nombre, color) VALUES
 ('Norte', '#2563eb'),
 ('Sur',   '#dc2626'),
 ('Este',  '#16a34a'),
-('Oeste', '#d97706');
+('Oeste', '#d97706'),
+('CABA',  '#7c3aed');
 
 -- ---------------------------------------------------------------------
 -- Catálogo de EJEMPLO. Los nombres comerciales son ficticios y la

@@ -37,7 +37,7 @@ Requisitos: PHP 8.0+ con `pdo_mysql`, MySQL 5.7+ o MariaDB 10.3+. Sirve XAMPP, L
    ```
    ⚠️ `schema.sql` **borra y recrea** las tablas. No lo vuelvas a correr cuando tengas datos reales.
 3. Copiá `config/config.example.php` como `config/config.php` y completá usuario y contraseña de MySQL y la API key de Google.
-4. Entrá a `http://localhost/sistema-vet/` con **admin@vetvisitas.local / admin123** y cambiá la contraseña en Ajustes.
+4. Entrá a `http://localhost/sistema-vet/` con el PIN de 4 números (se guarda hasheado en la tabla `ajustes`). Después de 5 PIN incorrectos seguidos, esa IP queda bloqueada 15 minutos.
 5. Borrá las veterinarias de ejemplo (las que dicen "Demo") y las drogas "(ejemplo)" cuando cargues las reales.
 
 ## Mapa (Leaflet + OpenStreetMap)
@@ -72,7 +72,7 @@ sistema-vet/
 - La frecuencia de cada veterinaria (por defecto 30 días) define cuándo aparece en "Hace mucho que no las visitás".
 
 ## Seguridad incluida
-Contraseñas con `password_hash`, sesiones con cookie httpOnly, token CSRF en todas las modificaciones, consultas preparadas (PDO) y escape de HTML en el frontend.
+Ingreso por PIN de 4 números guardado con `password_hash` y bloqueo por intentos fallidos, sesiones con cookie httpOnly, token CSRF en todas las modificaciones, consultas preparadas (PDO) y escape de HTML en el frontend.
 
 ## Publicación automática (InfinityFree)
 

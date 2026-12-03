@@ -13,10 +13,8 @@ const Views = {
       <div class="stats">
         <div class="stat"><b>${d.veterinarias}</b><span>Veterinarias</span></div>
         <div class="stat"><b>${est.activo || 0}</b><span>Clientes activos</span></div>
-        <div class="stat"><b>${est.prospecto || 0}</b><span>Prospectos</span></div>
         <div class="stat"><b>${d.realizadas_mes}</b><span>Visitas este mes</span></div>
         <div class="stat"><b>${d.programadas_semana}</b><span>Agendadas 7 días</span></div>
-        <div class="stat"><b>${d.tasa_aceptacion ?? '—'}${d.tasa_aceptacion != null ? '%' : ''}</b><span>Aceptación del mes</span></div>
         <div class="stat"><b>${d.pedidos_mes}</b><span>Pedidos del mes</span></div>
         <div class="stat"><b>${money(d.monto_mes)}</b><span>Monto pedidos</span></div>
       </div>

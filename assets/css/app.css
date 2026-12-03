@@ -184,6 +184,19 @@ details summary { cursor: pointer; color: var(--primary); margin-top: .5rem; }
 .login-page { display: grid; place-items: center; min-height: 100vh; background: linear-gradient(135deg, #0f766e, #134e4a); }
 .login-card { background: #fff; padding: 2rem; border-radius: 14px; width: min(380px, 92vw); display: flex; flex-direction: column; gap: .9rem; box-shadow: 0 20px 50px rgba(0,0,0,.3); }
 .login-card p { margin: 0; }
+.pin-card { align-items: center; text-align: center; width: min(340px, 92vw); }
+.pin-card .alert-box { width: 100%; }
+.pin-dots { display: flex; gap: 1rem; justify-content: center; margin: .4rem 0; }
+.pin-dots i { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--primary); transition: background .1s; }
+.pin-dots i.on { background: var(--primary); }
+.pin-dots.shake { animation: shake .35s; }
+@keyframes shake { 25% { transform: translateX(-8px); } 75% { transform: translateX(8px); } }
+.pin-input { width: 9rem; text-align: center; font-size: 1.4rem; letter-spacing: .6rem; padding: .4rem; border: 1px solid var(--line); border-radius: 8px; }
+.js .pin-input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.pin-pad { display: grid; grid-template-columns: repeat(3, 72px); gap: .8rem; justify-content: center; margin-top: .3rem; }
+.pin-pad button { height: 72px; border-radius: 50%; border: 1px solid var(--line); background: #f8fafc; font-size: 1.6rem; font-weight: 600; color: var(--text); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.pin-pad button:active { background: var(--primary-l); border-color: var(--primary); }
+.pin-pad button[data-del] { background: transparent; border-color: transparent; font-size: 1.4rem; color: var(--muted); }
 
 /* ---------- Responsive ---------- */
 @media (max-width: 1100px) {
