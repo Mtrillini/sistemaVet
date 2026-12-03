@@ -58,7 +58,7 @@ const MapView = {
     const tryOne = (ep, delay) => new Promise(r => setTimeout(r, delay)).then(async () => {
       if (done) throw new Error('cancelado');
       const c = new AbortController(); ctrls.push(c);
-      const timer = setTimeout(() => c.abort(), 20000);
+      const timer = setTimeout(() => c.abort(), 12000);
       try {
         const res = await fetch(ep + '?data=' + encodeURIComponent(query), { signal: c.signal });
         if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -69,7 +69,7 @@ const MapView = {
       } finally { clearTimeout(timer); }
     });
     try {
-      const win = await Promise.any(order.map((ep, i) => tryOne(ep, i * 2500)));
+      const win = await Promise.any(order.map((ep, i) => tryOne(ep, i * 1200)));
       done = true; ctrls.forEach(c => c.abort());
       this._bestOverpass = win.ep;
       try { localStorage.setItem('vv_overpass', win.ep); } catch (e) { /* sin storage */ }
@@ -117,11 +117,12 @@ const MapView = {
 
   /** Completa dirección y barrio desde las coordenadas (Nominatim reverse). */
   async completarDireccion(data) {
-    if (data.direccion && data.localidad) return data;
+    if (data.direccion && data.localidad && data._estado !== undefined) return data;
     try {
       const r = await this.nominatim('reverse', { lat: data.lat, lon: data.lng, zoom: 18, addressdetails: 1 });
       const a = r.address || {};
       if (!data.direccion) data.direccion = [a.road, a.house_number].filter(Boolean).join(' ') || (r.display_name || '').split(',').slice(0, 2).join(',');
+      data._estado = a.state || '';
       if (!data.localidad) data.localidad = a.suburb || a.neighbourhood || a.city_district || a.city || a.town || a.village || '';
     } catch (e) { /* sin dirección, se puede escribir a mano */ }
     return data;
@@ -185,7 +186,7 @@ const MapView = {
   renderLegend() {
     const lg = document.getElementById('legend');
     lg.innerHTML = App.state.zonas.map(z => `<span><i style="background:${esc(z.color)}"></i>${esc(z.nombre)}</span>`).join('') +
-      '<span><i style="background:#7c3aed"></i>Resultado de búsqueda</span>';
+      '<span><i style="background:#db2777"></i>Resultado de búsqueda</span>';
   },
 
   async loadSaved() {
@@ -221,14 +222,35 @@ const MapView = {
       this.textSearch(ev.target.q.value.trim());
     });
     el.querySelector('#nearbyBtn').addEventListener('click', () => this.nearby(this.map.getCenter()));
-    el.querySelector('#geoBtn').addEventListener('click', () => {
-      if (!navigator.geolocation) return toast('Tu navegador no permite geolocalización', 'danger');
-      navigator.geolocation.getCurrentPosition(
-        pos => { const c = Leaf.latLng(pos.coords.latitude, pos.coords.longitude); this.map.setView(c, 15); this.nearby(c); },
-        () => toast('No se pudo obtener tu ubicación (el sitio tiene que abrirse con https)', 'danger'));
-    });
+    el.querySelector('#geoBtn').addEventListener('click', () => this.buscarMiUbicacion());
     el.querySelector('#addBtn').addEventListener('click', () => this.toggleAddMode());
     el.querySelector('#zonaFilter').addEventListener('change', () => this.drawSaved());
+  },
+
+  /** "Mi ubicación": pide una posición aproximada (rápida, por wifi/red) en vez de esperar al GPS,
+   *  reutiliza la última de los últimos 5 minutos y nunca espera más de 8 segundos. */
+  _lastPos: null,
+  buscarMiUbicacion() {
+    if (!navigator.geolocation) return toast('Tu navegador no permite geolocalización', 'danger');
+    const ir = (lat, lng) => { const c = Leaf.latLng(lat, lng); this.map.setView(c, 15); this.nearby(c); };
+    if (this._lastPos && Date.now() - this._lastPos.t < 300000) return ir(this._lastPos.lat, this._lastPos.lng);
+    const btn = document.getElementById('geoBtn');
+    if (btn) btn.disabled = true;
+    this.setLoading('Buscando tu ubicación…');
+    navigator.geolocation.getCurrentPosition(
+      pos => {
+        if (btn) btn.disabled = false;
+        this._lastPos = { lat: pos.coords.latitude, lng: pos.coords.longitude, t: Date.now() };
+        ir(pos.coords.latitude, pos.coords.longitude);
+      },
+      err => {
+        if (btn) btn.disabled = false;
+        const msg = err && err.code === 1 ? 'No diste permiso para usar tu ubicación (activalo en el candado de la barra de direcciones)'
+          : err && err.code === 3 ? 'Tu ubicación tardó demasiado. Probá de nuevo o buscá por barrio'
+          : 'No se pudo obtener tu ubicación';
+        this.setError(new Error(msg));
+      },
+      { enableHighAccuracy: false, timeout: 8000, maximumAge: 300000 });
   },
 
   setLoading(msg) { document.getElementById('results').innerHTML = `<li class="muted">${esc(msg)}</li>`; },
@@ -240,6 +262,9 @@ const MapView = {
   /** Texto libre: primero busca el lugar (barrio/dirección) y después las veterinarias alrededor.
    *  Si no es un lugar, busca veterinarias con ese nombre en la zona visible. */
   async textSearch(q) {
+    // Solo "veterinaria(s)" / "vet" / "clínica veterinaria": listar todas las cercanas al centro del mapa,
+    // no saltar a la primera que encuentre el buscador de direcciones.
+    if (/^\s*(veterinarias?|vets?|cl[ií]nicas?( veterinarias?)?|pet ?shops?)\s*$/i.test(q)) return this.nearby(this.map.getCenter());
     const lugar = q.replace(/^\s*(veterinarias?|veterinaria|clínicas?|clinicas?)(\s+(en|de|cerca de))?\s+/i, '').trim() || q;
     this.setLoading('Buscando…');
     try {
@@ -281,9 +306,12 @@ const MapView = {
     radius = Math.round(radius || +document.getElementById('radius').value);
     this.setLoading('Buscando veterinarias cerca…');
     try {
+      // Rectángulo en vez de "around" (Overpass lo resuelve mucho más rápido) y redondeado a ~100 m
+      // para que repetir la búsqueda en el mismo lugar salga de la caché al instante.
       const dLat = radius / 111320, dLng = dLat / Math.cos(center.lat * Math.PI / 180);
-      const els = (await this.overpass(`[out:json][timeout:15];nwr["amenity"="veterinary"](around:${radius},${center.lat},${center.lng});out center tags 60;`,
-        { s: center.lat - dLat, w: center.lng - dLng, n: center.lat + dLat, e: center.lng + dLng }))
+      const r3 = x => Math.round(x * 1000) / 1000;
+      const box = { s: r3(center.lat - dLat), w: r3(center.lng - dLng), n: r3(center.lat + dLat), e: r3(center.lng + dLng) };
+      const els = (await this.overpass(`[out:json][timeout:10];nwr["amenity"="veterinary"](${box.s},${box.w},${box.n},${box.e});out center tags 80;`, box))
         .filter(el => this.map.distance(center, [el.lat ?? el.center.lat, el.lon ?? el.center.lon]) <= radius * 1.05);
       els.sort((a, b) => this.map.distance(center, [a.lat ?? a.center.lat, a.lon ?? a.center.lon]) - this.map.distance(center, [b.lat ?? b.center.lat, b.lon ?? b.center.lon]));
       this.showResults(els, true);
@@ -304,7 +332,7 @@ const MapView = {
     els.forEach((el, i) => {
       const p = this.fromOsm(el);
       const saved = this.savedByPlace[p.place_id];
-      Leaf.marker([p.lat, p.lng], { icon: this.pin(saved ? (saved.zona_color || '#64748b') : '#7c3aed', String(i + 1)), title: p.nombre })
+      Leaf.marker([p.lat, p.lng], { icon: this.pin(saved ? (saved.zona_color || '#64748b') : '#db2777', String(i + 1)), title: p.nombre })
         .on('click', () => this.showPlace(p))
         .addTo(this.searchLayer);
       pts.push([p.lat, p.lng]);
@@ -340,7 +368,11 @@ const MapView = {
   /* ---------- Panel lateral ---------- */
 
   /** Sugerencia de zona según la posición respecto del centro configurado. */
-  suggestZona(lat, lng) {
+  suggestZona(lat, lng, estado) {
+    if (/ciudad aut[oó]noma|caba/i.test(estado || '')) {
+      const caba = App.state.zonas.find(z => /caba|capital/i.test(z.nombre));
+      if (caba) return String(caba.id);
+    }
     const c = App.state.mapa.center;
     const dLat = lat - c.lat, dLng = (lng - c.lng) * Math.cos(c.lat * Math.PI / 180);
     const dir = Math.abs(dLat) > Math.abs(dLng) ? (dLat > 0 ? 'norte' : 'sur') : (dLng > 0 ? 'este' : 'oeste');
@@ -396,7 +428,7 @@ const MapView = {
         ${inp('nombre', 'Nombre *', 'required')}
         <div class="grid2">${inp('direccion', 'Dirección')}${inp('localidad', 'Barrio / localidad')}</div>
         <div class="grid2">${inp('telefono', 'Teléfono')}${inp('web', 'Web')}</div>
-        <label>Zona *<select name="zona_id" required>${zonaOptions(this.suggestZona(data.lat, data.lng))}</select>
+        <label>Zona *<select name="zona_id" required>${zonaOptions(this.suggestZona(data.lat, data.lng, data._estado))}</select>
           <small class="muted">Sugerida según la ubicación. Cambiala si corresponde.</small></label>
         <div class="grid2">
           <label>Tipo<select name="tipo">${optionsHTML(L.tipo_vet, 'pequenos')}</select></label>
