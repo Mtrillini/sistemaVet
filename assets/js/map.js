@@ -8,6 +8,10 @@
 
 const Leaf = window.LeafletLib;
 
+/** Resultado de Google (api/places.php) con la forma de una ficha. Los detalles se piden al tocarlo. */
+const gItem = it => ({ place_id: it.id, nombre: it.nombre, direccion: it.direccion, localidad: '', telefono: '', web: '',
+  google_url: '', lat: +it.lat, lng: +it.lng, horarios: '', _google: true });
+
 const MapView = {
   map: null,
   searchLayer: null,
@@ -97,6 +101,7 @@ const MapView = {
 
   /** Convierte un elemento de OpenStreetMap en los datos de una ficha. */
   fromOsm(el) {
+    if (el.place_id) return el; // ya viene armado (Google)
     const t = el.tags || {};
     const lat = el.lat ?? el.center?.lat, lng = el.lon ?? el.center?.lon;
     const calle = [t['addr:street'], t['addr:housenumber']].filter(Boolean).join(' ');
@@ -145,6 +150,7 @@ const MapView = {
             <button class="btn block" id="nearbyBtn" title="Busca veterinarias alrededor del centro del mapa">📍 Cerca del centro</button>
             <button class="btn block" id="geoBtn" title="Usar mi ubicación actual">🧭 Mi ubicación</button>
           </div>
+          <button class="btn block mt" id="pointBtn" title="Tocá el mapa para marcar dónde estás y buscar alrededor">📌 Marcar un punto en el mapa</button>
           <label class="mt">Radio de búsqueda
             <select id="radius"><option value="1000">1 km</option><option value="2000" selected>2 km</option><option value="5000">5 km</option><option value="10000">10 km</option></select>
           </label>
@@ -155,7 +161,7 @@ const MapView = {
           <div class="legend" id="legend"></div>
           <h3 class="mt">Resultados <span class="muted" id="resCount"></span></h3>
           <ul class="result-list" id="results"><li class="muted">Buscá un barrio o tocá "Cerca del centro".</li></ul>
-          <p class="muted small mt">Datos de veterinarias: OpenStreetMap. Si falta alguna, agregala con ➕.</p>
+          <p class="muted small mt">${App.state.mapa.google ? 'Datos de veterinarias: Google.' : 'Datos de veterinarias: OpenStreetMap.'} Si falta alguna, agregala con ➕.</p>
         </aside>
         <section class="map-wrap"><div id="map"></div></section>
         <aside class="place-panel card hidden" id="placePanel"></aside>
@@ -163,6 +169,9 @@ const MapView = {
 
     this.renderLegend();
     this.addMode = false;
+    this.pointMode = false;
+    this.pointMarker = null;
+    this.radiusCircle = null;
     if (typeof Leaf === 'undefined' || !Leaf.map) {
       document.getElementById('map').innerHTML = `<div class="map-missing"><h3>No se pudo cargar el mapa</h3>
         <p>Falta la carpeta <code>assets/vendor/leaflet</code>. Podés cargar fichas a mano desde <a href="#fichas">Veterinarias</a>.</p></div>`;
@@ -223,6 +232,8 @@ const MapView = {
     });
     el.querySelector('#nearbyBtn').addEventListener('click', () => this.nearby(this.map.getCenter()));
     el.querySelector('#geoBtn').addEventListener('click', () => this.buscarMiUbicacion());
+    el.querySelector('#pointBtn').addEventListener('click', () => this.togglePointMode());
+    el.querySelector('#radius').addEventListener('change', () => { if (this.pointMarker) this.nearby(this.pointMarker.getLatLng()); });
     el.querySelector('#addBtn').addEventListener('click', () => this.toggleAddMode());
     el.querySelector('#zonaFilter').addEventListener('change', () => this.drawSaved());
   },
@@ -265,6 +276,15 @@ const MapView = {
     // Solo "veterinaria(s)" / "vet" / "clínica veterinaria": listar todas las cercanas al centro del mapa,
     // no saltar a la primera que encuentre el buscador de direcciones.
     if (/^\s*(veterinarias?|vets?|cl[ií]nicas?( veterinarias?)?|pet ?shops?)\s*$/i.test(q)) return this.nearby(this.map.getCenter());
+    if (App.state.mapa.google) {
+      this.setLoading('Buscando…');
+      try {
+        const c = this.map.getCenter();
+        const items = await api('places.php', { params: { accion: 'buscar', q, lat: c.lat.toFixed(5), lng: c.lng.toFixed(5) } });
+        if (this.radiusCircle) { this.radiusCircle.remove(); this.radiusCircle = null; }
+        return this.showResults(items.map(gItem), true);
+      } catch (e) { toast(e.message + ' Se usa el mapa gratuito.', 'danger'); }
+    }
     const lugar = q.replace(/^\s*(veterinarias?|veterinaria|clínicas?|clinicas?)(\s+(en|de|cerca de))?\s+/i, '').trim() || q;
     this.setLoading('Buscando…');
     try {
@@ -305,6 +325,13 @@ const MapView = {
   async nearby(center, radius) {
     radius = Math.round(radius || +document.getElementById('radius').value);
     this.setLoading('Buscando veterinarias cerca…');
+    this.drawRadius(center, radius);
+    if (App.state.mapa.google) {
+      try {
+        const items = await api('places.php', { params: { accion: 'cerca', lat: center.lat.toFixed(5), lng: center.lng.toFixed(5), radio: radius } });
+        return this.showResults(items.map(gItem), true);
+      } catch (e) { toast(e.message + ' Se usa el mapa gratuito.', 'danger'); }
+    }
     try {
       // Rectángulo en vez de "around" (Overpass lo resuelve mucho más rápido) y redondeado a ~100 m
       // para que repetir la búsqueda en el mismo lugar salga de la caché al instante.
@@ -351,13 +378,40 @@ const MapView = {
 
   toggleAddMode(on = !this.addMode) {
     this.addMode = on;
+    if (on && this.pointMode) this.togglePointMode(false);
     const btn = document.getElementById('addBtn');
     if (btn) { btn.classList.toggle('primary', on); btn.textContent = on ? '✋ Tocá el mapa donde está (cancelar)' : '➕ Agregar una que no aparece'; }
     document.getElementById('map')?.classList.toggle('picking', on);
     if (on) toast('Tocá en el mapa el lugar de la veterinaria');
   },
 
+  /* ---------- Marcar un punto y buscar alrededor ---------- */
+
+  togglePointMode(on = !this.pointMode) {
+    this.pointMode = on;
+    if (on && this.addMode) this.toggleAddMode(false);
+    const btn = document.getElementById('pointBtn');
+    if (btn) { btn.classList.toggle('primary', on); btn.textContent = on ? '✋ Tocá el mapa donde estás (cancelar)' : '📌 Marcar un punto en el mapa'; }
+    document.getElementById('map')?.classList.toggle('picking', on || this.addMode);
+    if (on) toast('Tocá el mapa donde estás parada');
+  },
+
+  setPoint(latlng) {
+    if (!this.pointMarker) {
+      this.pointMarker = Leaf.marker(latlng, { draggable: true, zIndexOffset: 900, icon: this.pin('#0f766e', '📌'), title: 'Tu punto (arrastralo para moverlo)' })
+        .addTo(this.map)
+        .on('dragend', () => this.nearby(this.pointMarker.getLatLng()));
+    } else this.pointMarker.setLatLng(latlng);
+    this.nearby(latlng);
+  },
+
+  drawRadius(center, radius) {
+    if (this.radiusCircle) this.radiusCircle.remove();
+    this.radiusCircle = Leaf.circle(center, { radius, color: '#0f766e', weight: 1, fillOpacity: 0.05, interactive: false }).addTo(this.map);
+  },
+
   async onMapClick(ev) {
+    if (this.pointMode) { this.togglePointMode(false); return this.setPoint(ev.latlng); }
     if (!this.addMode) return;
     this.toggleAddMode(false);
     const data = { place_id: null, nombre: '', direccion: '', localidad: '', telefono: '', web: '', google_url: '',
@@ -388,17 +442,21 @@ const MapView = {
     if (this.tempMarker) { this.tempMarker.remove(); this.tempMarker = null; }
     this.tempMarker = Leaf.marker([data.lat, data.lng], { icon: this.pin('#0ea5e9', '★'), zIndexOffset: 1000 }).addTo(this.map);
 
-    data = await this.completarDireccion({ ...data });
+    if (data._google) {
+      try { data = { ...data, ...(await api('places.php', { params: { accion: 'detalle', id: data.place_id } })) }; }
+      catch (e) { toast(e.message, 'danger'); data = await this.completarDireccion({ ...data }); }
+    } else data = await this.completarDireccion({ ...data });
     const saved = data.place_id
       ? (this.savedByPlace[data.place_id] || (await api('veterinarias.php', { params: { place_id: data.place_id } })).ficha)
       : null;
     const dirUrl = `https://www.google.com/maps/dir/?api=1&destination=${data.lat},${data.lng}`;
-    const verUrl = `https://www.google.com/maps/search/?api=1&query=${data.lat},${data.lng}`;
+    const verUrl = data.google_url && /google\./.test(data.google_url) ? data.google_url : `https://www.google.com/maps/search/?api=1&query=${data.lat},${data.lng}`;
 
     panel.innerHTML = `
       <div class="panel-head"><h2>${manual ? 'Nueva veterinaria' : esc(data.nombre)}</h2><button class="icon-btn" id="closePanel">✕</button></div>
       ${manual ? '<p class="muted small">Completá los datos. La ubicación es donde tocaste el mapa.</p>' : `
       <dl class="kv">
+        ${data.rating ? `<dt>Calificación</dt><dd>⭐ ${esc(data.rating)}${data.cant_resenas ? ` <span class="muted small">(${esc(data.cant_resenas)} reseñas)</span>` : ''}</dd>` : ''}
         <dt>Dirección</dt><dd>${esc(data.direccion || '—')}</dd>
         ${data.localidad ? `<dt>Barrio / localidad</dt><dd>${esc(data.localidad)}</dd>` : ''}
         <dt>Teléfono</dt><dd>${data.telefono ? `<a href="tel:${esc(data.telefono)}">${esc(data.telefono)}</a>` : '—'}</dd>
@@ -446,6 +504,7 @@ const MapView = {
       ev.preventDefault();
       try {
         const body = { ...data, ...formData(ev.target) };
+        delete body._google; delete body._estado; delete body.cerrada; delete body.id;
         if (!body.place_id) delete body.place_id;
         await api('veterinarias.php', { method: 'POST', body });
         toast('Ficha guardada');

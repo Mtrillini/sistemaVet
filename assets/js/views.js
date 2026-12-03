@@ -327,6 +327,12 @@ const Views = {
           <form id="pwForm" class="stack"><label>Actual<input type="password" name="actual" required></label>
           <label>Nueva<input type="password" name="nueva" minlength="6" required></label><button class="btn primary">Guardar</button></form></section>
         ${admin ? `
+        <section class="card"><h2>Búsqueda con Google</h2>
+          <p class="muted small">Con una API key de Google, la búsqueda del mapa trae teléfono, web, horarios y calificación como en Google Maps.
+            El sistema corta solo antes del cupo gratis mensual de Google, así que no se cobra nada.</p>
+          <div id="gpEstado" class="muted small">Cargando…</div>
+          <form id="gpForm" class="stack mt"><label>API key<input name="key" placeholder="AIza…" autocomplete="off"></label>
+            <div class="row"><button class="btn primary">Guardar key</button><button type="button" class="btn" id="gpBorrar">Quitar key</button></div></form></section>
         <section class="card"><h2>Zonas</h2>
           <div class="legend">${App.state.zonas.map(z => `<span><i style="background:${esc(z.color)}"></i>${esc(z.nombre)}</span>`).join('')}</div>
           <form id="zonaForm" class="row mt"><input name="nombre" placeholder="Nueva zona (ej: Centro)" required><input type="color" name="color" value="#7c3aed"><button class="btn">Agregar</button></form></section>
@@ -343,6 +349,32 @@ const Views = {
       catch (e) { toast(e.message, 'danger'); }
     };
     if (admin) {
+      const gpEstado = async () => {
+        const box = el.querySelector('#gpEstado');
+        try {
+          const st = await api('places.php', { params: { accion: 'estado' } });
+          const b = st.uso.busqueda, d = st.uso.detalle;
+          box.innerHTML = st.activo
+            ? `✅ Activa (key ${esc(st.key)}).<br>Este mes: ${b.mes} de ${b.tope_mes} búsquedas y ${d.mes} de ${d.tope_mes} fichas abiertas. Hoy: ${b.hoy}/${b.tope_dia} y ${d.hoy}/${d.tope_dia}.`
+            : 'Sin key: se usa el mapa gratuito (OpenStreetMap).';
+        } catch (e) { box.textContent = e.message; }
+      };
+      gpEstado();
+      const gpGuardar = async key => {
+        await api('places.php?accion=key', { method: 'POST', body: { key } });
+        await App.loadCatalogos();
+        gpEstado();
+      };
+      el.querySelector('#gpForm').onsubmit = async ev => {
+        ev.preventDefault();
+        const key = ev.target.key.value.trim();
+        if (!key) return toast('Pegá la key', 'danger');
+        try { toast('Probando la key con Google…'); await gpGuardar(key); ev.target.reset(); toast('Key guardada: la búsqueda ya usa Google'); }
+        catch (e) { toast(e.message, 'danger'); }
+      };
+      el.querySelector('#gpBorrar').onclick = async () => {
+        try { await gpGuardar(''); toast('Key quitada: se usa el mapa gratuito'); } catch (e) { toast(e.message, 'danger'); }
+      };
       el.querySelector('#zonaForm').onsubmit = async ev => {
         ev.preventDefault();
         try { await api('catalogos.php?accion=zona', { method: 'POST', body: formData(ev.target) }); await App.loadCatalogos(); App.route(); toast('Zona agregada'); }
