@@ -127,8 +127,8 @@ const MapView = {
       nombre: t.name || t.brand || 'Veterinaria (sin nombre en el mapa)',
       direccion: calle,
       localidad: t['addr:suburb'] || t['addr:neighbourhood'] || t['addr:city'] || '',
-      telefono: t.phone || t['contact:phone'] || '',
-      whatsapp: t['contact:whatsapp'] || '',
+      telefono: t.phone || t['contact:phone'] || t['contact:mobile'] || t.mobile || '',
+      whatsapp: t['contact:whatsapp'] || t.whatsapp || '',
       email: t.email || t['contact:email'] || '',
       web: t.website || t['contact:website'] || '',
       google_url: `https://www.openstreetmap.org/${el.type}/${el.id}`,
@@ -503,6 +503,8 @@ const MapView = {
         <dt>Dirección</dt><dd>${esc(data.direccion || '—')}</dd>
         ${data.localidad ? `<dt>Barrio / localidad</dt><dd>${esc(data.localidad)}</dd>` : ''}
         <dt>Teléfono</dt><dd>${data.telefono ? `<a href="tel:${esc(data.telefono)}">${esc(data.telefono)}</a>` : '—'}</dd>
+        ${data.whatsapp ? `<dt>WhatsApp</dt><dd><a href="https://wa.me/${esc(String(data.whatsapp).replace(/\D/g, ''))}" target="_blank" rel="noopener">${esc(data.whatsapp)}</a></dd>` : ''}
+        <dt>Email</dt><dd>${data.email ? `<a href="mailto:${esc(data.email)}">${esc(data.email)}</a>` : '—'}</dd>
         <dt>Web</dt><dd>${data.web ? `<a href="${esc(/^https?:/i.test(data.web) ? data.web : 'https://' + data.web)}" target="_blank" rel="noopener">${esc(data.web.replace(/^https?:\/\//, '').slice(0, 40))}</a>` : '—'}</dd>
       </dl>
       ${data.horarios ? `<details><summary>Horarios</summary><pre class="hours">${esc(data.horarios)}</pre></details>` : ''}`}
@@ -528,7 +530,8 @@ const MapView = {
       <form id="saveForm" class="stack">
         ${inp('nombre', 'Nombre *', 'required')}
         <div class="grid2">${inp('direccion', 'Dirección')}${inp('localidad', 'Barrio / localidad')}</div>
-        <div class="grid2">${inp('telefono', 'Teléfono')}${inp('web', 'Web')}</div>
+        <div class="grid2">${inp('telefono', 'Teléfono')}${inp('email', 'Email', 'type="email"')}</div>
+        <div class="grid2">${inp('whatsapp', 'WhatsApp')}${inp('web', 'Web')}</div>
         <label>Zona *<select name="zona_id" required>${zonaOptions(this.suggestZona(data.lat, data.lng, data._estado))}</select>
           <small class="muted">Sugerida según la ubicación. Cambiala si corresponde.</small></label>
         <div class="grid2">
