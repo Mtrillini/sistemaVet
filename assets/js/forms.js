@@ -21,7 +21,10 @@ const Forms = {
         <fieldset><legend>Clasificación</legend>
           <div class="grid3">
             <label>Zona<select name="zona_id">${zonaOptions(v.zona_id ?? '', 'Sin zona')}</select></label>
-            <label>Tipo<select name="tipo">${optionsHTML(L.tipo_vet, v.tipo || 'pequenos')}</select></label>
+            <label>Tipo<select name="establecimiento">${optionsHTML(L.establecimiento, v.establecimiento || 'veterinaria')}</select></label>
+            <label>Atiende<select name="tipo">${optionsHTML(L.tipo_vet, v.tipo || 'pequenos')}</select></label>
+          </div>
+          <div class="grid3">
             <label>Potencial<select name="categoria">${optionsHTML(L.categoria, v.categoria || 'B')}</select></label>
           </div>
           <div class="grid3">

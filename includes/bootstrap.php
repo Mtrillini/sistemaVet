@@ -66,8 +66,19 @@ function csrf_token(): string {
  *  v1: tabla ajustes con el PIN de ingreso (hasheado), tabla de intentos
  *      fallidos de PIN y zona CABA.
  *  v2: tabla google_uso (contador de pedidos a Google Places para no pasarse del cupo gratis).
+ *  v3: tipo de lugar (veterinaria / clínica / hospital veterinario) en cada ficha y
+ *      lista de localidades/barrios de cada zona para la búsqueda por zona.
  */
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
+
+/** Localidades que se buscan en cada zona (se pueden editar desde "Buscar por zona"). */
+const ZONA_LOCALIDADES = [
+    'Norte' => "Vicente López\nSan Isidro\nSan Fernando\nTigre\nEscobar\nPilar\nMalvinas Argentinas\nJosé C. Paz\nSan Miguel\nGeneral San Martín",
+    'Sur'   => "Avellaneda\nLanús\nLomas de Zamora\nQuilmes\nAlmirante Brown\nBerazategui\nFlorencio Varela\nEsteban Echeverría\nEzeiza\nPresidente Perón",
+    'Oeste' => "La Matanza\nMorón\nHurlingham\nItuzaingó\nTres de Febrero\nMerlo\nMoreno\nGeneral Rodríguez\nMarcos Paz",
+    'Este'  => "",
+    'CABA'  => "Agronomía\nAlmagro\nBalvanera\nBarracas\nBelgrano\nBoedo\nCaballito\nChacarita\nCoghlan\nColegiales\nConstitución\nFlores\nFloresta\nLa Boca\nLa Paternal\nLiniers\nMataderos\nMonte Castro\nMonserrat\nNueva Pompeya\nNúñez\nPalermo\nParque Avellaneda\nParque Chacabuco\nParque Chas\nParque Patricios\nPuerto Madero\nRecoleta\nRetiro\nSaavedra\nSan Cristóbal\nSan Nicolás\nSan Telmo\nVélez Sarsfield\nVersalles\nVilla Crespo\nVilla del Parque\nVilla Devoto\nVilla General Mitre\nVilla Lugano\nVilla Luro\nVilla Ortúzar\nVilla Pueyrredón\nVilla Real\nVilla Riachuelo\nVilla Santa Rita\nVilla Soldati\nVilla Urquiza",
+];
 // Hash bcrypt del PIN inicial. El PIN nunca se guarda en texto plano.
 const PIN_INICIAL_HASH = '$2y$10$Kk8lsPQO1pDZXRWDVlJeqex3lxhYoSefFYfIW0lklnUh0lJE6EL9q';
 
@@ -112,6 +123,22 @@ function apply_schema(): void {
             cantidad INT UNSIGNED NOT NULL DEFAULT 0,
             PRIMARY KEY (dia, tipo)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    }
+
+    if ($v < 3) {
+        $cols = $pdo->query("SHOW COLUMNS FROM veterinarias LIKE 'establecimiento'")->fetchAll();
+        if (!$cols) {
+            $pdo->exec("ALTER TABLE veterinarias ADD COLUMN establecimiento
+                ENUM('veterinaria','clinica','hospital') NOT NULL DEFAULT 'veterinaria' AFTER zona_id");
+            $pdo->exec("UPDATE veterinarias SET establecimiento = 'hospital' WHERE tipo = 'hospital' OR nombre LIKE '%hospital%'");
+            $pdo->exec("UPDATE veterinarias SET establecimiento = 'clinica'
+                WHERE establecimiento = 'veterinaria' AND (nombre LIKE '%clínica%' OR nombre LIKE '%clinica%' OR nombre LIKE '%policlín%')");
+        }
+        if (!$pdo->query("SHOW COLUMNS FROM zonas LIKE 'localidades'")->fetchAll()) {
+            $pdo->exec("ALTER TABLE zonas ADD COLUMN localidades TEXT NULL");
+        }
+        $st = $pdo->prepare("UPDATE zonas SET localidades = ? WHERE nombre = ? AND (localidades IS NULL OR localidades = '')");
+        foreach (ZONA_LOCALIDADES as $zona => $locs) $st->execute([$locs, $zona]);
     }
 
     if ($v < SCHEMA_VERSION) {

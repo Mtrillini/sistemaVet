@@ -4,6 +4,7 @@
  * y la configuración pública del mapa.
  *  GET  /api/catalogos.php
  *  POST /api/catalogos.php?accion=zona         {nombre, color}             (admin)
+ *  POST /api/catalogos.php?accion=localidades  {zona_id, localidades}    (admin) una por línea
  *  POST /api/catalogos.php?accion=usuario      {nombre, email, password, rol} (admin)
  *  POST /api/catalogos.php?accion=password     {actual, nueva}
  */
@@ -38,6 +39,14 @@ case 'zona':
     if (empty($d['nombre'])) fail('Falta el nombre de la zona');
     $color = preg_match('/^#[0-9a-fA-F]{6}$/', $d['color'] ?? '') ? $d['color'] : '#64748b';
     json_out(['id' => insert_row('zonas', ['nombre' => trim($d['nombre']), 'color' => $color])], 201);
+
+case 'localidades':
+    require_admin($u);
+    $id = (int)($d['zona_id'] ?? 0) ?: fail('Falta la zona');
+    $locs = array_filter(array_map('trim', preg_split('/[\r\n,;]+/', (string)($d['localidades'] ?? ''))), 'strlen');
+    $locs = array_slice(array_values(array_unique(array_map(fn($x) => mb_substr($x, 0, 80), $locs))), 0, 120);
+    db()->prepare("UPDATE zonas SET localidades = ? WHERE id = ?")->execute([implode("\n", $locs), $id]);
+    json_out(['ok' => true, 'localidades' => $locs]);
 
 case 'usuario':
     require_admin($u);

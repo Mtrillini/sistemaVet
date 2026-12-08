@@ -11,7 +11,7 @@ if (!$u) { header('Location: login.php'); exit; }
   <meta name="csrf-token" content="<?= e(csrf_token()) ?>">
   <title>VetVisitas</title>
   <link rel="stylesheet" href="assets/vendor/leaflet/leaflet.css">
-  <link rel="stylesheet" href="assets/css/app.css?v=3">
+  <link rel="stylesheet" href="assets/css/app.css?v=4">
 </head>
 <body>
   <header class="topbar">
@@ -26,8 +26,9 @@ if (!$u) { header('Location: login.php'); exit; }
 
   <nav class="sidebar" id="sidebar">
     <a href="#inicio"   data-route="inicio">🏠 Inicio</a>
-    <a href="#mapa"     data-route="mapa">🗺️ Mapa y búsqueda</a>
+    <a href="#zona"     data-route="zona">🔎 Buscar por zona</a>
     <a href="#fichas"   data-route="fichas">📋 Veterinarias</a>
+    <a href="#mapa"     data-route="mapa">🗺️ Mapa</a>
     <a href="#agenda"   data-route="agenda">📅 Agenda</a>
     <a href="#alertas"  data-route="alertas">🔔 Alertas</a>
     <a href="#drogas"   data-route="drogas">💊 Drogas</a>
@@ -48,9 +49,10 @@ if (!$u) { header('Location: login.php'); exit; }
   <script src="assets/vendor/leaflet/leaflet.js"></script>
   <script>window.LeafletLib = L.noConflict(); /* "L" lo usa util.js para las etiquetas */</script>
   <script src="assets/js/util.js"></script>
-  <script src="assets/js/map.js?v=7"></script>
-  <script src="assets/js/views.js?v=5"></script>
-  <script src="assets/js/forms.js"></script>
+  <script src="assets/js/map.js?v=8"></script>
+  <script src="assets/js/views.js?v=6"></script>
+  <script src="assets/js/zona.js?v=1"></script>
+  <script src="assets/js/forms.js?v=2"></script>
   <script src="assets/js/app.js"></script>
 </body>
 </html>
