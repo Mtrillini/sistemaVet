@@ -535,7 +535,10 @@ const MapView = {
         <label>Zona *<select name="zona_id" required>${zonaOptions(this.suggestZona(data.lat, data.lng, data._estado))}</select>
           <small class="muted">Sugerida según la ubicación. Cambiala si corresponde.</small></label>
         <div class="grid2">
-          <label>Tipo<select name="tipo">${optionsHTML(L.tipo_vet, (RUBROS[data._rubro] || RUBROS.vet).tipo)}</select></label>
+          <label>Tipo<select name="establecimiento">${optionsHTML(L.establecimiento, establecimientoDe(data.nombre))}</select></label>
+          <label>Atiende<select name="tipo">${optionsHTML(L.tipo_vet, (RUBROS[data._rubro] || RUBROS.vet).tipo)}</select></label>
+        </div>
+        <div class="grid2">
           <label>Potencial<select name="categoria">${optionsHTML(L.categoria, 'B')}</select></label>
         </div>
         <div class="grid2">

@@ -5,6 +5,7 @@
  *  GET    /api/veterinarias.php?id=1            ficha completa con historial de visitas
  *  GET    /api/veterinarias.php?place_id=XYZ    ¿ya está guardada esta veterinaria de Google?
  *  POST   /api/veterinarias.php                 crear ficha
+ *  POST   /api/veterinarias.php?accion=lote     guardar varias de una (búsqueda por zona): {zona_id, items:[…]}
  *  PUT    /api/veterinarias.php?id=1            modificar ficha
  *  DELETE /api/veterinarias.php?id=1            eliminar ficha (y sus visitas)
  */
@@ -13,7 +14,7 @@ require __DIR__ . '/../includes/api.php';
 $u = require_login();
 
 const VET_FIELDS = ['place_id','nombre','direccion','localidad','telefono','whatsapp','email','web','google_url',
-    'lat','lng','rating','cant_resenas','horarios','zona_id','tipo','categoria','estado','frecuencia_dias',
+    'lat','lng','rating','cant_resenas','horarios','zona_id','establecimiento','tipo','categoria','estado','frecuencia_dias',
     'mejor_horario','contacto_nombre','contacto_cargo','contacto_tel','contacto_email','cant_veterinarios',
     'distribuidor','notas','usuario_id'];
 
@@ -39,6 +40,7 @@ function validate_vet(array $row, bool $creating): void {
     if ($creating && empty($row['nombre'])) fail('El nombre es obligatorio');
     if (array_key_exists('nombre', $row) && empty($row['nombre'])) fail('El nombre es obligatorio');
     $enums = [
+        'establecimiento' => ['veterinaria','clinica','hospital'],
         'tipo' => ['pequenos','grandes','mixta','hospital','petshop','otro'],
         'categoria' => ['A','B','C'],
         'estado' => ['prospecto','activo','inactivo','perdido'],
@@ -82,7 +84,7 @@ case 'GET':
         $where[] = "(v.nombre LIKE :q OR v.direccion LIKE :q OR v.localidad LIKE :q OR v.contacto_nombre LIKE :q)";
         $params['q'] = '%' . $_GET['q'] . '%';
     }
-    foreach (['zona_id', 'estado', 'categoria', 'tipo'] as $f) {
+    foreach (['zona_id', 'estado', 'categoria', 'tipo', 'establecimiento'] as $f) {
         if (!empty($_GET[$f])) { $where[] = "v.$f = :$f"; $params[$f] = $_GET[$f]; }
     }
     $st = db()->prepare(VET_SELECT . ' WHERE ' . implode(' AND ', $where) . ' ORDER BY v.nombre');
@@ -90,6 +92,35 @@ case 'GET':
     json_out($st->fetchAll());
 
 case 'POST':
+    if (($_GET['accion'] ?? '') === 'lote') {
+        $b = body();
+        $zona = isset($b['zona_id']) && $b['zona_id'] !== '' ? (int)$b['zona_id'] : null;
+        $items = is_array($b['items'] ?? null) ? array_slice($b['items'], 0, 500) : [];
+        if (!$items) fail('No elegiste ninguna');
+        $existe = db()->prepare("SELECT id FROM veterinarias WHERE place_id = ?");
+        $creadas = 0; $repetidas = 0;
+        db()->beginTransaction();
+        foreach ($items as $it) {
+            if (!is_array($it)) continue;
+            $row = pick($it, ['place_id','nombre','direccion','localidad','telefono','whatsapp','email','web',
+                'google_url','lat','lng','horarios','establecimiento']);
+            if (empty($row['nombre'])) continue;
+            $row['nombre'] = mb_substr((string)$row['nombre'], 0, 200);
+            if (!in_array($row['establecimiento'] ?? '', ['veterinaria','clinica','hospital'], true)) $row['establecimiento'] = 'veterinaria';
+            if (!empty($row['place_id'])) {
+                $existe->execute([$row['place_id']]);
+                if ($existe->fetchColumn()) { $repetidas++; continue; }
+            }
+            $row['zona_id'] = $zona;
+            $row['tipo'] = $row['establecimiento'] === 'hospital' ? 'hospital' : 'pequenos';
+            $row['estado'] = 'prospecto';
+            $row['usuario_id'] = $u['id'];
+            insert_row('veterinarias', $row);
+            $creadas++;
+        }
+        db()->commit();
+        json_out(['creadas' => $creadas, 'repetidas' => $repetidas], 201);
+    }
     $row = pick(body(), VET_FIELDS);
     validate_vet($row, true);
     if (!empty($row['place_id'])) {

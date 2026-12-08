@@ -72,6 +72,7 @@ function money(n) { return n == null || n === '' ? '—' : Number(n).toLocaleStr
 
 /* ---------- Etiquetas de los ENUM ---------- */
 const L = {
+  establecimiento: { veterinaria: 'Veterinaria', clinica: 'Clínica veterinaria', hospital: 'Hospital veterinario' },
   tipo_vet: { pequenos: 'Pequeños animales', grandes: 'Grandes animales', mixta: 'Mixta', hospital: 'Hospital / 24 h', petshop: 'Pet shop con consultorio', otro: 'Otro' },
   categoria: { A: 'A · Potencial alto', B: 'B · Potencial medio', C: 'C · Potencial bajo' },
   estado_vet: { prospecto: 'Prospecto', activo: 'Cliente activo', inactivo: 'Inactivo', perdido: 'Perdido' },

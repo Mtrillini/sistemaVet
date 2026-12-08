@@ -6,6 +6,8 @@
  *  GET  /api/places.php?accion=estado                          ¿hay key? y cuánto se usó este mes
  *  GET  /api/places.php?accion=cerca&lat=&lng=&radio=          veterinarias alrededor de un punto
  *  GET  /api/places.php?accion=buscar&q=&lat=&lng=             búsqueda por texto (barrio, dirección, nombre)
+ *  GET  /api/places.php?accion=zona&loc=&page=               veterinarias, clínicas y hospitales de una localidad
+ *                                                             (20 por página, hasta 3 páginas; cada página es 1 búsqueda del cupo)
  *  GET  /api/places.php?accion=detalle&id=                     teléfono, web, horarios, calificación
  *  POST /api/places.php?accion=key   {key}                     guardar / borrar la key (admin)
  *
@@ -210,6 +212,37 @@ case 'buscar':
         }
     }
     json_out(['items' => [], 'lugar' => null]);
+
+case 'zona':
+    $loc = trim((string)($_GET['loc'] ?? ''));
+    if ($loc === '' || mb_strlen($loc) > 80) fail('Falta la localidad');
+    $page = (string)($_GET['page'] ?? '');
+    if ($page !== '' && !preg_match('/^[A-Za-z0-9_\-=]{10,2000}$/', $page)) fail('Página inválida');
+    $region = (string)cfg('zona_region', 'Buenos Aires, Argentina');
+    $req = [
+        'textQuery' => "veterinaria en $loc, $region",
+        'includedType' => 'veterinary_care',
+        'pageSize' => 20,
+        'languageCode' => 'es', 'regionCode' => 'AR',
+    ];
+    if ($page !== '') $req['pageToken'] = $page;
+    gp_reservar('busqueda');
+    $data = gp_call('POST', 'places:searchText', GP_LISTA . ',places.addressComponents,places.googleMapsUri,nextPageToken', $req);
+    $items = [];
+    foreach ($data['places'] ?? [] as $p) {
+        $it = gp_item($p);
+        if ($it['id'] === '' || $it['lat'] === null || $it['cerrada']) continue;
+        $comp = [];
+        foreach ($p['addressComponents'] ?? [] as $c) foreach ($c['types'] ?? [] as $t) $comp[$t] = $comp[$t] ?? ($c['longText'] ?? '');
+        $calle = trim(($comp['route'] ?? '') . ' ' . ($comp['street_number'] ?? ''));
+        $it['calle'] = $calle;
+        $it['barrio'] = $comp['neighborhood'] ?? $comp['sublocality_level_1'] ?? $comp['sublocality'] ?? $comp['locality'] ?? '';
+        $it['partido'] = $comp['administrative_area_level_2'] ?? ($comp['locality'] ?? '');
+        $it['lugares'] = array_values(array_unique(array_filter($comp)));
+        $it['google_url'] = $p['googleMapsUri'] ?? '';
+        $items[] = $it;
+    }
+    json_out(['items' => $items, 'next' => $data['nextPageToken'] ?? null, 'uso' => gp_uso()['busqueda']]);
 
 case 'detalle':
     $id = (string)($_GET['id'] ?? '');

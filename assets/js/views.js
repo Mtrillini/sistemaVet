@@ -55,10 +55,11 @@ const Views = {
   /* ======================= FICHAS ======================= */
   async fichas(el) {
     el.innerHTML = `
-      <div class="page-head"><h1>Veterinarias</h1><button class="btn primary" id="newVet">＋ Nueva ficha manual</button></div>
+      <div class="page-head"><h1>Veterinarias</h1><div class="row"><a class="btn" href="#zona">🔎 Buscar por zona</a><button class="btn primary" id="newVet">＋ Nueva ficha manual</button></div></div>
       <form class="filters card" id="filters">
         <input name="q" placeholder="Buscar por nombre, dirección, contacto…">
         <select name="zona_id">${zonaOptions('', 'Todas las zonas')}</select>
+        <select name="establecimiento">${optionsHTML(L.establecimiento, '', { empty: 'Todos los tipos' })}</select>
         <select name="estado">${optionsHTML(L.estado_vet, '', { empty: 'Todos los estados' })}</select>
         <select name="categoria">${optionsHTML(L.categoria, '', { empty: 'Todo potencial' })}</select>
       </form>
@@ -67,14 +68,15 @@ const Views = {
     const load = async () => {
       const rows = await api('veterinarias.php', { params: formData(form) });
       const list = el.querySelector('#list');
-      if (!rows.length) { list.innerHTML = '<div class="card muted">No hay veterinarias con esos filtros. Buscalas en el <a href="#mapa">mapa</a> y guardalas.</div>'; return; }
-      list.innerHTML = `<div class="card table-wrap"><table class="table hover">
-        <thead><tr><th>Veterinaria</th><th>Zona</th><th>Estado</th><th>Pot.</th><th>Última visita</th><th>Próxima</th></tr></thead>
+      if (!rows.length) { list.innerHTML = '<div class="card muted">No hay veterinarias con esos filtros. Buscalas en <a href="#zona">Buscar por zona</a> y guardalas.</div>'; return; }
+      list.innerHTML = `<p class="muted small">${rows.length} ${rows.length === 1 ? 'resultado' : 'resultados'}</p><div class="card table-wrap"><table class="table hover">
+        <thead><tr><th>Veterinaria</th><th>Tipo</th><th>Zona</th><th>Estado</th><th>Pot.</th><th>Última visita</th><th>Próxima</th></tr></thead>
         <tbody>${rows.map(v => {
           const dias = daysAgo(v.ultima_visita);
           const late = dias == null ? (v.estado !== 'perdido') : dias > +v.frecuencia_dias;
           return `<tr data-id="${v.id}">
-            <td><b>${esc(v.nombre)}</b><div class="muted small">${esc(v.direccion || '')}</div></td>
+            <td><b>${esc(v.nombre)}</b><div class="muted small">${esc([v.direccion, v.localidad].filter(Boolean).join(' · '))}</div></td>
+            <td class="small">${esc(L.establecimiento[v.establecimiento] || '')}</td>
             <td>${zonaChip(v.zona, v.zona_color)}</td>
             <td>${esc(L.estado_vet[v.estado])}</td>
             <td><span class="cat cat-${v.categoria}">${v.categoria}</span></td>
@@ -97,7 +99,7 @@ const Views = {
       <div class="page-head">
         <div><a href="#fichas" class="muted small">← Veterinarias</a><h1>${esc(v.nombre)}</h1>
           <div class="row">${zonaChip(v.zona, v.zona_color)} ${pill(L.estado_vet[v.estado], v.estado === 'activo' ? 'ok' : v.estado === 'perdido' ? 'danger' : 'info')}
-            <span class="cat cat-${v.categoria}">${v.categoria}</span> <span class="muted small">${esc(L.tipo_vet[v.tipo])}</span></div></div>
+            <span class="cat cat-${v.categoria}">${v.categoria}</span> ${pill(L.establecimiento[v.establecimiento] || 'Veterinaria', 'info')} <span class="muted small">${esc(L.tipo_vet[v.tipo])}</span></div></div>
         <div class="row">
           <button class="btn primary" id="regVisit">✅ Registrar visita</button>
           <button class="btn" id="schedVisit">📅 Programar</button>
