@@ -375,7 +375,9 @@ const Views = {
       };
       gpEstado();
       const gpGuardar = async key => {
+        if (key) await GPlaces.probarKey(key);
         await api('places.php?accion=key', { method: 'POST', body: { key } });
+        GPlaces.limpiarCache();
         await App.loadCatalogos();
         gpEstado();
       };

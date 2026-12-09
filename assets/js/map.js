@@ -2,14 +2,14 @@
  *  - Mapa:              teselas de OpenStreetMap.
  *  - Buscar lugares:    Nominatim (geocodificación de OSM). Máx. 1 pedido por segundo, sin autocompletado (política de uso).
  *  - Buscar veterinarias y pet shops: Overpass API (amenity=veterinary y shop=pet en OpenStreetMap).
- *  - Con API key de Google cargada en Ajustes, la búsqueda usa Google Places (api/places.php).
+ *  - Con API key de Google cargada en Ajustes, la búsqueda usa Google Places directo desde el navegador (gplaces.js).
  *  Los datos de OSM los carga la comunidad: puede faltar alguna veterinaria. Por eso se pueden agregar a mano tocando el mapa.
  */
 'use strict';
 
 const Leaf = window.LeafletLib;
 
-/** Resultado de Google (api/places.php) con la forma de una ficha. Los detalles se piden al tocarlo. */
+/** Resultado de Google (gplaces.js) con la forma de una ficha. Los detalles se piden al tocarlo. */
 const gItem = it => ({ place_id: it.id, nombre: it.nombre, direccion: it.direccion, localidad: '', telefono: '', web: '',
   google_url: '', lat: +it.lat, lng: +it.lng, horarios: '', _google: true,
   _rubro: rubroDe(it.nombre, (it.tipos || []).includes('veterinary_care'), (it.tipos || []).includes('pet_store')) });
@@ -302,7 +302,7 @@ const MapView = {
       this.setLoading('Buscando…');
       try {
         const c = this.map.getCenter();
-        const r = await api('places.php', { params: { accion: 'buscar', q, lat: c.lat.toFixed(5), lng: c.lng.toFixed(5) } });
+        const r = await GPlaces.buscar(q, c.lat, c.lng);
         if (r.lugar) { const lc = Leaf.latLng(r.lugar.lat, r.lugar.lng); this.map.setView(lc, 15); return this.nearby(lc); }
         if (this.radiusCircle) { this.radiusCircle.remove(); this.radiusCircle = null; }
         return this.showResults(this.filtrarRubro(r.items.map(gItem)), true);
@@ -368,7 +368,7 @@ const MapView = {
     if (App.state.mapa.google) {
       try {
         const que = document.getElementById('kind')?.value || 'todo';
-        const items = await api('places.php', { params: { accion: 'cerca', que, lat: center.lat.toFixed(5), lng: center.lng.toFixed(5), radio: radius } });
+        const items = await GPlaces.cerca(center.lat, center.lng, radius, que);
         return this.showResults(this.filtrarRubro(items.map(gItem)), true);
       } catch (e) { toast(e.message + ' Se usa el mapa gratuito.', 'danger'); }
     }
@@ -486,7 +486,7 @@ const MapView = {
     this.tempMarker = Leaf.marker([data.lat, data.lng], { icon: this.pin('#0ea5e9', '★'), zIndexOffset: 1000 }).addTo(this.map);
 
     if (data._google) {
-      try { data = { ...data, ...(await api('places.php', { params: { accion: 'detalle', id: data.place_id } })) }; }
+      try { data = { ...data, ...(await GPlaces.detalle(data.place_id)) }; }
       catch (e) { toast(e.message, 'danger'); data = await this.completarDireccion({ ...data }); }
     } else data = await this.completarDireccion({ ...data });
     const saved = data.place_id
