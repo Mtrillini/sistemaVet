@@ -60,7 +60,10 @@ const GPlaces = {
       console.error('Google Places:', msg);
       if (/referer|referrer/i.test(msg)) throw new Error('Google rechazó la key desde este sitio: en Google Cloud agregá este dominio a "Sitios web" de la key');
       if (/API key not valid|API_KEY_INVALID/i.test(msg)) throw new Error('La API key de Google no es válida');
-      if (res.status === 403) throw new Error('Google rechazó la key: revisá que "Places API (New)" esté habilitada y la facturación activa');
+      if (/has not been used|is disabled|SERVICE_DISABLED/i.test(msg)) throw new Error('Falta habilitar "Places API (New)" en Google Cloud (en el mismo proyecto de la key). Si recién la habilitaste, esperá 5 minutos.');
+      if (/billing/i.test(msg)) throw new Error('Google pide activar la facturación del proyecto (Facturación → vincular cuenta de facturación).');
+      if (/are blocked|API_KEY_SERVICE_BLOCKED/i.test(msg)) throw new Error('La key no tiene permitido "Places API (New)": en la key, Restricciones de API, marcá "Places API (New)" y guardá.');
+      if (res.status === 403) throw new Error('Google rechazó la key (' + msg.slice(0, 160) + ')');
       if (res.status === 429) throw new Error('Google está limitando los pedidos, probá en un minuto');
       throw new Error('Error de Google: ' + msg);
     }
