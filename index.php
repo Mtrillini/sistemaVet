@@ -52,7 +52,7 @@ if (!$u) { header('Location: login.php'); exit; }
   <script src="assets/js/gplaces.js?v=2"></script>
   <script src="assets/js/map.js?v=9"></script>
   <script src="assets/js/views.js?v=7"></script>
-  <script src="assets/js/zona.js?v=2"></script>
+  <script src="assets/js/zona.js?v=3"></script>
   <script src="assets/js/forms.js?v=2"></script>
   <script src="assets/js/app.js"></script>
 </body>

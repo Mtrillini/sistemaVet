@@ -147,8 +147,9 @@ const ZonaView = {
       btn.disabled = false; stop.classList.add('hidden');
     }
     const seg = Math.round((Date.now() - t0) / 1000);
-    const nuevas = this.results.filter(r => !r._guardada).length;
-    estado.innerHTML = `${this.cancel ? 'Búsqueda detenida. ' : 'Listo. '}<b>${this.results.length}</b> encontradas en ${esc(z.nombre)} (${seg} s), <b>${nuevas}</b> sin guardar todavía.`
+    const enZona = this.results.filter(r => !r._fuera);
+    const nuevas = enZona.filter(r => !r._guardada).length;
+    estado.innerHTML = `${this.cancel ? 'Búsqueda detenida. ' : 'Listo. '}<b>${enZona.length}</b> encontradas en ${esc(z.nombre)} (${seg} s), <b>${nuevas}</b> sin guardar todavía.`
       + (fallos.length ? `<br><span class="danger-text">No se pudo buscar en: ${esc(fallos.join(', '))}. Probá de nuevo esas en un rato.</span>` : '');
     this.renderResults(el);
     this.estadoGoogle(el);
@@ -233,20 +234,23 @@ const ZonaView = {
     const box = el.querySelector('#zRes');
     if (!box) return;
     const filtro = this.filtro || '';
-    const rs = this.results.filter(r => !filtro || (filtro === 'nuevas' ? !r._guardada : r.establecimiento === filtro));
-    if (!this.results.length) {
+    // Google a veces trae veterinarias de partidos vecinos (ej. Trujui al buscar San Miguel): se ocultan salvo que se pidan.
+    const fuera = this.results.filter(r => r._fuera).length;
+    const base = this.verFuera ? this.results : this.results.filter(r => !r._fuera);
+    const rs = base.filter(r => !filtro || (filtro === 'nuevas' ? !r._guardada : r.establecimiento === filtro));
+    if (!base.length && !fuera) {
       box.innerHTML = this.running ? '' : `<div class="card muted">Elegí la zona y tocá <b>Buscar</b>. Se buscan veterinarias, clínicas y hospitales veterinarios de cada localidad marcada, y después elegís cuáles guardar en <a href="#fichas">Veterinarias</a>.</div>`;
       return;
     }
-    const cuenta = k => this.results.filter(r => r.establecimiento === k).length;
+    const cuenta = k => base.filter(r => r.establecimiento === k).length;
     const sel = this.results.filter(r => r._sel && !r._guardada).length;
     box.innerHTML = `
       <div class="card">
         <div class="row between wrap">
           <div class="row wrap">
             <select id="zFiltro">
-              <option value="">Todas (${this.results.length})</option>
-              <option value="nuevas" ${filtro === 'nuevas' ? 'selected' : ''}>Sin guardar (${this.results.filter(r => !r._guardada).length})</option>
+              <option value="">Todas (${base.length})</option>
+              <option value="nuevas" ${filtro === 'nuevas' ? 'selected' : ''}>Sin guardar (${base.filter(r => !r._guardada).length})</option>
               ${Object.entries(L.establecimiento).map(([k, v]) => `<option value="${k}" ${filtro === k ? 'selected' : ''}>${esc(v)} (${cuenta(k)})</option>`).join('')}
             </select>
             <button class="btn small ghost" id="zSelTodas">Elegir todas</button>
@@ -269,8 +273,11 @@ const ZonaView = {
               <td><a class="small" target="_blank" rel="noopener" href="${esc(r.google_url && /google\./.test(r.google_url) ? r.google_url : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(r.nombre)}&query_place_id=${encodeURIComponent(r.place_id || '')}`)}">Ver</a></td>
             </tr>`;
           }).join('')}</tbody></table></div>
+        ${fuera ? `<p class="small mt">${this.verFuera ? `Se muestran también ${fuera} de otras zonas (marcadas en naranja).` : `Se ocultaron ${fuera} que Google trajo de partidos o barrios de otras zonas.`}
+          <button class="btn small ghost" id="zVerFuera">${this.verFuera ? 'Ocultarlas' : 'Mostrarlas'}</button></p>` : ''}
         <p class="muted small mt">Se guardan como <b>Prospecto</b> en la zona elegida. Teléfono, web y horarios se completan después desde la ficha o el mapa.</p>
       </div>`;
+    box.querySelector('#zVerFuera')?.addEventListener('click', () => { this.verFuera = !this.verFuera; this.renderResults(el); });
     box.querySelector('#zFiltro').onchange = e => { this.filtro = e.target.value; this.renderResults(el); };
     box.querySelector('#zSelTodas').onclick = () => { rs.forEach(r => { if (!r._guardada) r._sel = true; }); this.renderResults(el); };
     box.querySelector('#zSelNinguna').onclick = () => { rs.forEach(r => { r._sel = false; }); this.renderResults(el); };
