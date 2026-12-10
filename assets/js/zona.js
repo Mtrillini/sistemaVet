@@ -1,6 +1,6 @@
 /* Buscar por zona: elegir una zona, buscar todas las veterinarias, clínicas y hospitales veterinarios
  * de sus localidades/barrios, verlas en una lista y guardarlas como fichas con su tipo.
- *  - Con API key de Google (Ajustes): Google Places, localidad por localidad (respeta los topes gratis).
+ *  - Con API key de Google (Ajustes): Google Places desde el navegador, 4 localidades a la vez (respeta los topes gratis).
  *  - Sin key o con el tope alcanzado: OpenStreetMap (Overpass), gratis, dentro del límite de cada localidad.
  */
 'use strict';
@@ -113,29 +113,42 @@ const ZonaView = {
     this.results = [];
     await this.cargarGuardadas();
     const fallos = [];
-    try {
-      for (const [i, loc] of locs.entries()) {
-        if (this.cancel) break;
-        estado.innerHTML = `<span class="spinner"></span> Buscando en <b>${esc(loc)}</b> (${i + 1} de ${locs.length})… ${this.results.length} encontradas hasta ahora.`;
-        try {
-          if (fuente === 'google') {
-            try { await this.buscarGoogle(loc); }
-            catch (e) {
-              if (!/tope/i.test(e.message)) throw e;
+    let hechas = 0;
+    const t0 = Date.now();
+    const pintar = () => {
+      estado.innerHTML = `<span class="spinner"></span> Buscando en ${locs.length} localidades (${hechas} listas)… ${this.results.length} encontradas hasta ahora.`;
+    };
+    const porLocalidad = async loc => {
+      if (this.cancel) return;
+      try {
+        if (fuente === 'google') {
+          try { await this.buscarGoogle(loc); }
+          catch (e) {
+            if (!e.tope) throw e;
+            if (fuente === 'google') {
               toast(e.message + ' Sigo con OpenStreetMap.', 'danger');
               fuente = 'osm'; el.querySelector('#zFuente').value = 'osm';
-              await this.buscarOsm(loc);
             }
-          } else await this.buscarOsm(loc);
-        } catch (e) { fallos.push(`${loc} (${e.message})`); }
-        this.renderResults(el);
-      }
+            await this.buscarOsm(loc);
+          }
+        } else await this.buscarOsm(loc);
+      } catch (e) { fallos.push(`${loc} (${e.message})`); }
+      hechas++;
+      pintar();
+      this.renderResults(el);
+    };
+    pintar();
+    try {
+      // Google contesta rápido y no carga el hosting: 4 localidades a la vez.
+      // OpenStreetMap (Overpass) limita pedidos simultáneos: de a una.
+      await enParalelo(locs, fuente === 'google' ? 4 : 1, porLocalidad);
     } finally {
       this.running = false;
       btn.disabled = false; stop.classList.add('hidden');
     }
+    const seg = Math.round((Date.now() - t0) / 1000);
     const nuevas = this.results.filter(r => !r._guardada).length;
-    estado.innerHTML = `${this.cancel ? 'Búsqueda detenida. ' : 'Listo. '}<b>${this.results.length}</b> encontradas en ${esc(z.nombre)}, <b>${nuevas}</b> sin guardar todavía.`
+    estado.innerHTML = `${this.cancel ? 'Búsqueda detenida. ' : 'Listo. '}<b>${this.results.length}</b> encontradas en ${esc(z.nombre)} (${seg} s), <b>${nuevas}</b> sin guardar todavía.`
       + (fallos.length ? `<br><span class="danger-text">No se pudo buscar en: ${esc(fallos.join(', '))}. Probá de nuevo esas en un rato.</span>` : '');
     this.renderResults(el);
     this.estadoGoogle(el);
@@ -165,7 +178,7 @@ const ZonaView = {
   async buscarGoogle(loc) {
     let page = '';
     for (let n = 0; n < 3 && !this.cancel; n++) {
-      const res = await api('places.php', { params: { accion: 'zona', loc, page } });
+      const res = await GPlaces.zona(loc, page);
       // Cuenta como de la zona si cae en cualquiera de sus localidades (Google a veces trae de al lado).
       const deLaZona = new Set([loc, ...this.locs(this.zona())].map(x => sinTildes(x).replace(/^partido de /, '')));
       for (const it of res.items) {
