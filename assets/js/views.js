@@ -1,6 +1,59 @@
 /* Vistas de la aplicación (una función por pantalla). */
 'use strict';
 
+/* Exportar la lista de veterinarias a un archivo que abre directo en Excel
+   (CSV con separador ";" y BOM UTF-8, como lo espera Excel en español). */
+function exportVetsCSV(rows) {
+  const tel = s => {
+    // Teléfonos como texto (="...") para que Excel no los convierta en número ni les saque el +
+    const v = String(s || '').replace(/"/g, '').trim();
+    return v ? `="${v}"` : '';
+  };
+  const fecha = (s, hora) => {
+    const d = parseDT(s); if (!d) return '';
+    return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}` + (hora ? ` ${pad(d.getHours())}:${pad(d.getMinutes())}` : '');
+  };
+  const cols = [
+    ['Nombre', v => v.nombre],
+    ['Tipo', v => L.establecimiento[v.establecimiento] || ''],
+    ['Zona', v => v.zona],
+    ['Localidad', v => v.localidad],
+    ['Dirección', v => v.direccion],
+    ['Teléfono', v => tel(v.telefono)],
+    ['WhatsApp', v => tel(v.whatsapp)],
+    ['Email', v => v.email],
+    ['Web', v => v.web],
+    ['Estado', v => L.estado_vet[v.estado] || ''],
+    ['Potencial', v => v.categoria],
+    ['Contacto', v => v.contacto_nombre],
+    ['Cargo', v => v.contacto_cargo],
+    ['Tel. contacto', v => tel(v.contacto_tel)],
+    ['Email contacto', v => v.contacto_email],
+    ['Mejor horario', v => v.mejor_horario],
+    ['Última visita', v => (v.ultima_visita ? fecha(v.ultima_visita) : 'Nunca')],
+    ['Próxima visita', v => (v.proxima_visita ? fecha(v.proxima_visita, true) : '')],
+    ['Visitas realizadas', v => v.total_visitas],
+    ['Notas', v => v.notas],
+    ['Google Maps', v => v.google_url],
+  ];
+  const isTel = new Set(['Teléfono', 'WhatsApp', 'Tel. contacto']);
+  const cell = (val, name) => {
+    let s = val == null ? '' : String(val);
+    // Evita que un texto que empieza con = + - @ se tome como fórmula
+    if (!isTel.has(name) && /^[=+\-@]/.test(s)) s = ' ' + s;
+    return /[";\r\n]/.test(s) || s.startsWith('=') ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  const lines = [cols.map(([n]) => cell(n, '')).join(';')]
+    .concat(rows.map(v => cols.map(([n, f]) => cell(f(v), n)).join(';')));
+  const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `veterinarias-${toISODate(new Date())}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
 const Views = {
 
   /* ======================= INICIO ======================= */
@@ -55,7 +108,7 @@ const Views = {
   /* ======================= FICHAS ======================= */
   async fichas(el) {
     el.innerHTML = `
-      <div class="page-head"><h1>Veterinarias</h1><div class="row"><a class="btn" href="#zona">🔎 Buscar por zona</a><button class="btn primary" id="newVet">＋ Nueva ficha manual</button></div></div>
+      <div class="page-head"><h1>Veterinarias</h1><div class="row"><a class="btn" href="#zona">🔎 Buscar por zona</a><button class="btn" id="exportVets" title="Descarga la lista que estás viendo (con los filtros elegidos)">📥 Exportar a Excel</button><button class="btn primary" id="newVet">＋ Nueva ficha manual</button></div></div>
       <form class="filters card" id="filters">
         <input name="q" placeholder="Buscar por nombre, dirección, contacto…">
         <select name="zona_id">${zonaOptions('', 'Todas las zonas')}</select>
@@ -65,8 +118,10 @@ const Views = {
       </form>
       <div id="list" class="mt"></div>`;
     const form = el.querySelector('#filters');
+    let current = [];
     const load = async () => {
       const rows = await api('veterinarias.php', { params: formData(form) });
+      current = rows;
       const list = el.querySelector('#list');
       if (!rows.length) { list.innerHTML = '<div class="card muted">No hay veterinarias con esos filtros. Buscalas en <a href="#zona">Buscar por zona</a> y guardalas.</div>'; return; }
       list.innerHTML = `<p class="muted small">${rows.length} ${rows.length === 1 ? 'resultado' : 'resultados'}</p><div class="card table-wrap"><table class="table hover">
@@ -89,6 +144,11 @@ const Views = {
     form.addEventListener('input', () => { clearTimeout(t); t = setTimeout(load, 250); });
     form.addEventListener('submit', e => e.preventDefault());
     el.querySelector('#newVet').onclick = () => Forms.vet({}, v => (location.hash = 'ficha/' + v.id));
+    el.querySelector('#exportVets').onclick = () => {
+      if (!current.length) { toast('No hay veterinarias para exportar con esos filtros', 'danger'); return; }
+      exportVetsCSV(current);
+      toast(`Descargando ${current.length} ${current.length === 1 ? 'veterinaria' : 'veterinarias'}`);
+    };
     await load();
   },
 
